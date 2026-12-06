@@ -1,114 +1,118 @@
-# Roadmap SmartPOS MVP
+# Roadmap SmartPOS — F&B dan Kesiapan Komersial
 
-Dokumen ini mencerminkan kondisi kode saat ini, bukan target yang sudah selesai.
-Centang hanya fitur yang benar-benar ada di repository dan sudah diuji.
+Roadmap ini adalah urutan usulan, bukan janji tanggal atau klaim bahwa fitur sudah tersedia. Cocokkan status terhadap kode, test, deployment, dan bukti pilot sebelum mencentang. Detail kondisi MVP dan keterbatasan tetap perlu dibaca di `README.md`.
 
-## Ringkasan status
+## Prinsip urutan
 
-| Modul | Status | Catatan |
-| --- | --- | --- |
-| Auth & multi-bisnis | Selesai (dasar) | Register, login JWT, profil, ganti sandi. Setiap endpoint bisnis memakai `authorize_business_access`. |
-| Produk & stok | Selesai (dasar) | Tambah, daftar, edit, nonaktifkan, penyesuaian stok, dan mutasi. Belum ada pemasok atau purchase order. |
-| POS & checkout | Selesai (dasar) | Keranjang, diskon, tunai/transfer, struk. Checkout memakai lock baris produk dan `idempotency_key`. |
-| Riwayat transaksi | Selesai (dasar) | Daftar, detail struk, filter tanggal/metode/status, serta batal/retur dengan alasan. |
-| Pengeluaran | Selesai (dasar) | Kategori, nominal, tanggal, deskripsi, filter periode, edit, dan hapus. |
-| Dashboard | Sebagian | Omzet, transaksi, HPP, laba kotor, pengeluaran, estimasi hasil operasional, produk terlaris. Filter rentang tanggal tersedia. |
-| Laporan per periode | Sebagian | Filter rentang tanggal (Dari/Sampai) di dashboard, daftar transaksi, dan daftar pengeluaran dengan batas hari `APP_TIMEZONE`. Belum ada preset atau ekspor. |
-| Peran & hak akses | Selesai (dasar) | `business_members` OWNER/MANAGER/CASHIER, kelola anggota, dan pembatasan modul di backend + navigasi frontend. |
-| Shift & rekonsiliasi kas | Selesai (dasar) | Buka/tutup shift, kas awal, kas aktual, selisih, dan daftar shift. Kasir wajib membuka shift sebelum checkout; owner/manajer dapat melewatinya. |
-| Batal/retur/refund | Selesai (dasar) | Batal/retur penuh: status `CANCELLED`, stok dikembalikan, alasan dan pelaku dicatat. Belum ada retur sebagian atau refund terintegrasi. |
-| Audit trail | Selesai (dasar) | Perubahan produk, stok, pengeluaran, penjualan, dan shift tercatat dengan nilai sebelum/sesudah. |
-| Migrasi database | Belum | Masih `Base.metadata.create_all` saat startup. Kerangka Alembic ada tetapi `script_location` belum dikonfigurasi. |
-| Backup otomatis | Sebagian | `scripts/backup_db.sh` (pg_dump + retensi) tersedia. Penjadwalan cron belum diuji. |
-| Test otomatis | Sebagian | 16 test backend lulus: checkout, shift wajib untuk kasir, stok, idempotensi, konkurensi, diskon, filter laporan, isolasi bisnis, dan otorisasi. Belum ada test anggota/audit, frontend, atau end-to-end. |
-| AI | Sebagian | Endpoint sudah diotorisasi per bisnis dan opsional. Bukan laporan akuntansi. |
-| Ekspor, pembayaran terintegrasi, perangkat keras, multi-cabang, offline | Belum | Jangan diklaim sampai diuji end-to-end. |
+1. Lindungi transaksi/data dan temukan akar error lebih dulu.
+2. Validasi workflow F&B nyata dan usability sebelum memperluas cakupan.
+3. Bangun fondasi operasional/keamanan sebelum mengambil pembayaran pelanggan luas.
+4. Tambahkan fitur dengan acceptance criteria, test, telemetry yang aman, dan dokumentasi.
+5. Monetisasi setelah nilai dan willingness-to-pay divalidasi.
 
-## Fase 1 — Fondasi (selesai)
+## Tahap 0 — Baseline dan stabilisasi
 
-- [x] Struktur database multi-bisnis dengan filter `business_id`.
-- [x] Login frontend menyimpan token dan `business_id` aktif di `localStorage`.
-- [x] UI dasar login/register, navigasi dashboard, konfirmasi logout.
-- [x] Otorisasi bisnis pada modul produk, penjualan, pengeluaran, laporan, dan AI.
+- [ ] Catat commit dan status aktual seluruh modul; selesaikan perbedaan README/PRD/roadmap dengan kode.
+- [ ] Siapkan lingkungan dev/staging dengan data sintetis terpisah dari produksi.
+- [ ] Buat daftar error kritis dan langkah reproduksi, termasuk chatbot AI. Gunakan `docs/ai/chatbot-troubleshooting.md`.
+- [ ] Tambah/rapikan error handling konsisten untuk API, database, provider eksternal, dan stream.
+- [ ] Tambah correlation ID dan logging terstruktur yang disanitasi; jangan log credentials atau data pelanggan.
+- [ ] Pastikan pipeline lint/build/test aktif dan dapat direproduksi.
 
-## Fase 2 — POS, stok, dan pengeluaran (selesai untuk MVP)
+**Gate:** masalah prioritas tinggi punya owner, reproduksi/test atau tiket bukti, dan risiko diketahui. Jangan mulai pilot dengan alur transaksi yang tidak dapat dipercaya.
 
-- [x] POS terhubung ke database dengan `business_id` aktif.
-- [x] Pengurangan stok dan mutasi `SALE` tercatat dalam satu transaksi database.
-- [x] Stok awal (`STOCK_IN`) dan penyesuaian stok manual.
-- [x] Pencatatan pengeluaran dengan kategori dan tanggal.
-- [x] Riwayat transaksi dan struk yang bisa dibuka kembali.
-- [x] Validasi backend untuk stok, diskon, nominal diterima, metode pembayaran, dan item kosong.
-- [x] `idempotency_key` pada checkout untuk mencegah transaksi ganda akibat retry.
-- [x] Kunci baris produk (`SELECT ... FOR UPDATE`) agar dua checkout tidak menjual stok yang sama.
-- [x] Dashboard agregat dan produk terlaris.
+## Tahap 1 — Discovery F&B dan desain alur
 
-## Fase 3 — Kesiapan demo (fokus saat ini)
+- [ ] Wawancarai owner/kasir dari beberapa jenis outlet kecil (kafe/minuman, warung/restoran sederhana, bakery).
+- [ ] Pilih satu segmen awal berdasarkan frekuensi pain, kesediaan pilot, perangkat, dan workflow.
+- [ ] Petakan order dine-in/takeaway/delivery (jika relevan), modifier, diskon, pembayaran, retur, stok, shift, dan tutup toko.
+- [ ] Uji prototipe layar POS dengan kasir baru pada tablet/desktop target.
+- [ ] Tentukan istilah UI, aturan harga/rounding, format rupiah/tanggal, serta batas metode pembayaran.
+- [ ] Dokumentasikan baseline waktu transaksi, error order, selisih kas, dan willingness-to-pay.
 
-- [x] README setup dari clone sampai berjalan.
-- [x] Template `backend/.env.example` dan `frontend/.env.example`.
-- [x] Seed data demo yang konsisten dan bisa direset.
-- [x] Script demo (`scripts/demo.sh`, `docs/DEMO.md`).
-- [x] Test transaksi sukses, stok kurang, checkout ganda, diskon, keranjang kosong.
-- [x] Test isolasi data antarbisnis.
-- [x] Menyembunyikan/ memindahkan file cache, virtualenv, dan data lokal dari Git.
-- [x] Menyesuaikan klaim landing page dan dashboard dengan batas MVP.
-- [ ] Uji manual di laptop dan tablet yang akan dipakai demo.
-- [ ] Uji alur transfer dan jelaskan verifikasi manual kepada calon pengguna.
+**Gate:** keputusan produk punya temuan pengguna dan pertanyaan tersisa yang jelas. Jangan membangun semua workflow restoran sebelum segmen dipilih.
 
-## Fase 4 — Sebelum pilot di toko
+## Tahap 2 — UX POS dan kualitas penggunaan
 
-Prioritas tinggi, berurutan:
+- [ ] Sederhanakan layar POS: katalog/pencarian, keranjang, total, dan pembayaran jelas.
+- [ ] Perbaiki loading/empty/error states, keyboard/focus, target sentuh, kontras, dan responsivitas.
+- [ ] Uji pencegahan transaksi ganda dan pemulihan timeout tanpa membuat sale baru.
+- [ ] Uji alur login → buka shift → order → checkout → struk → tutup shift dengan skenario realistis.
+- [ ] Tambahkan test UI/E2E sesuai infrastruktur; catat hasil uji usability.
+- [ ] Pastikan demo/test data diberi label dan tidak tercampur data toko nyata.
 
-1. **Hak akses**
-   - [x] Tabel keanggotaan bisnis (`business_members`) dengan peran owner/manajer/kasir.
-   - [x] Undang/nonaktifkan akun karyawan dari halaman Anggota.
-   - [x] Batasi modul: kasir hanya POS/riwayat/shift/setelan pribadi; manajer produk/stok/laporan operasional; owner semua.
-   - [x] Catat `cashier_user_id` dan tampilkan nama kasir di riwayat.
-   - [x] Test akses: kasir tidak bisa membuka fungsi owner, pengguna tidak bisa membuka bisnis lain.
+**Gate:** pengguna target dapat menyelesaikan alur utama dengan tingkat kesalahan/waktu yang disepakati dari baseline pilot.
 
-2. **Laporan per periode**
-   - [x] Filter rentang tanggal (Dari/Sampai) di dashboard.
-   - [ ] Preset hari ini, kemarin, minggu ini, dan bulan ini.
-   - [x] Filter tanggal di daftar transaksi dan pengeluaran.
-   - [x] Definisikan omzet, HPP, laba kotor, pengeluaran, dan hasil operasional secara eksplisit di UI.
-   - [x] Kecualikan transaksi batal/retur dari penjualan (laporan hanya menghitung `COMPLETED`).
-   - [x] Test perhitungan laporan terhadap rentang tanggal.
+## Tahap 3 — Fondasi produksi dan keamanan
 
-3. **Pembatalan, retur, dan rekonsiliasi**
-   - [x] Endpoint pembatalan/retur dengan alasan, izin, dan audit.
-   - [x] Kembalikan stok dan sesuaikan laporan secara konsisten.
-   - [x] Buka/tutup shift, uang awal, kas aktual, dan selisih kas.
+- [ ] Aktifkan migrasi database terkelola (mis. Alembic) dengan upgrade dari schema lama, database baru, backup dan rollback.
+- [ ] Selesaikan test role/tenant untuk modul kritis, termasuk AI, transaksi, anggota, audit dan laporan.
+- [ ] Evaluasi desain sesi yang lebih aman daripada penyimpanan token saat ini; sertakan mitigasi XSS/CSRF yang sesuai.
+- [ ] Atur backup terjadwal, monitoring keberhasilan dan uji restore berkala.
+- [ ] Tambahkan health checks, monitoring error/latency, alarm, dan runbook insiden.
+- [ ] Review rate limits, validasi, secrets, dependency, log sanitization, retensi/penghapusan data.
+- [ ] Definisikan target availability, pemulihan (RPO/RTO), support hours, dan batas layanan realistis.
 
-4. **Audit dan pengeluaran**
-   - [x] Riwayat perubahan harga, stok, pengeluaran, penjualan, dan shift.
-   - [x] Edit/hapus pengeluaran dengan jejak perubahan.
+**Gate:** migrasi/restore teruji, akses kritis terverifikasi, dan operator bisa mendeteksi serta memulihkan insiden.
 
-5. **Keandalan**
-   - [ ] Alembic untuk migrasi skema (kerangka ada, konfigurasi belum lengkap).
-   - [x] Script backup `pg_dump` dengan retensi; penjadwalan dan uji pemulihan masih pending.
-   - [ ] Penanganan kegagalan koneksi dan pesan error yang konsisten.
-   - [ ] Monitoring error (mis. Sentry) dan log transaksi kunci.
+## Tahap 4 — Pilot F&B terbatas
 
-6. **Pengujian**
-   - [ ] Test frontend untuk validasi form dan status pembayaran.
-   - [ ] Test end-to-end (Playwright) dari login sampai checkout.
-   - [ ] Checklist regresi setiap perubahan POS/stok.
-   - [x] CI (GitHub Actions) untuk lint/build frontend dan test backend.
+- [ ] Pilih outlet pilot dan persetujuan penggunaan data, scope, dukungan, serta batas fitur.
+- [ ] Onboard katalog dan pengguna dengan data uji/aktual sesuai persetujuan.
+- [ ] Pantau transaksi gagal/duplikat, latency, stok, selisih kas, penggunaan mingguan dan tiket bantuan.
+- [ ] Jadwalkan review rutin dengan owner dan kasir; prioritaskan pain berdasarkan bukti.
+- [ ] Buat prosedur fallback/manual untuk gangguan jaringan/provider; jangan mengklaim offline.
+- [ ] Evaluasi apakah kebutuhan inti seperti modifier, meja, kitchen ticket atau bahan adalah blocker segmen.
 
-## Fase 5 — Pengembangan lanjutan
+**Gate:** stabilitas dan hasil pilot memenuhi kriteria yang disepakati, issue kritis ditutup, dan operator mendukung scale-up.
 
-- [ ] Ekspor laporan CSV/Excel, lalu PDF setelah format stabil.
-- [ ] Stok masuk dari pemasok dan purchase order.
-- [ ] Integrasi QRIS/transfer dengan penyedia pembayaran dan status transaksi.
-- [ ] Printer struk dan barcode scanner yang benar-benar diuji.
-- [ ] Multi-cabang.
-- [ ] Mode offline dan sinkronisasi.
-- [ ] Cookie HttpOnly + CSRF untuk sesi yang lebih aman.
+## Tahap 5 — Fitur F&B terpilih
 
-## Aturan klaim
+Prioritaskan hanya setelah discovery; masing-masing fitur harus punya model data, izin, audit, migrasi dan test.
 
-- Jangan menyebut fitur di Fase 4–5 sebagai "tersedia" sebelum ada di kode dan lulus test.
-- Jangan menyebut angka dashboard sebagai "laba bersih".
-- Jangan menyebut transfer/QRIS "terverifikasi" tanpa integrasi penyedia pembayaran.
-- Data demo harus diberi label ilustrasi dan tidak boleh memakai data pelanggan nyata.
+- [ ] Modifier/varian dengan harga tambahan dan validasi kombinasi.
+- [ ] Tipe order dine-in/takeaway/delivery serta identitas meja/order bila segmen memerlukan.
+- [ ] Catatan item dan tiket dapur/kitchen display bila ada kebutuhan operasional.
+- [ ] Stok bahan/resep, waste, pemasok/purchase order bila pilot membuktikan masalah stok bahan.
+- [ ] Split bill, partial return/refund hanya dengan aturan dan rekonsiliasi jelas.
+- [ ] Ekspor laporan dan preset periode setelah definisi metrik disepakati.
+- [ ] Printer/scanner/peripheral berdasarkan daftar perangkat nyata yang diuji.
+
+**Gate:** tiap fitur berfungsi end-to-end dan tidak merusak konsistensi order, uang, stok, audit, laporan, atau role.
+
+## Tahap 6 — Monetisasi dan rilis
+
+- [ ] Uji paket langganan per outlet/tier melalui wawancara serta pilot berbayar.
+- [ ] Hitung biaya infrastruktur, provider AI, support, onboarding, pembayaran dan margin.
+- [ ] Siapkan billing, perubahan paket, kegagalan pembayaran, invoice/receipt, pembatalan dan dukungan sesuai aturan yang berlaku.
+- [ ] Siapkan kebijakan privasi/retensi, syarat layanan, support, keamanan dan komunikasi gangguan; tinjau profesional.
+- [ ] Tetapkan kriteria beta berbayar dan rilis umum berdasarkan `docs/ai/commercial-readiness.md`.
+- [ ] Klaim pemasaran hanya fitur yang tersedia dan diuji.
+
+**Gate:** ada bukti pelanggan mau membayar, margin dan biaya support dipahami, serta semua risiko produksi yang kritis punya kontrol/pemilik.
+
+## Tahap 7 — Skalabilitas (setelah satu outlet terbukti)
+
+- [ ] Multi-cabang dan konsolidasi laporan.
+- [ ] Integrasi pembayaran resmi dan status provider/rekonsiliasi.
+- [ ] Mode offline/sinkronisasi dengan konflik dan idempotensi yang teruji.
+- [ ] Integrasi delivery, akuntansi, loyalty atau kanal lain sesuai permintaan berulang.
+- [ ] Kapasitas beban, isolasi data, audit dan operasi support pada skala lebih besar.
+
+## Aturan status roadmap
+
+- Centang selesai hanya ketika kode berjalan dan verifikasi/test relevan lulus.
+- “Direncanakan” bukan “tersedia”; “integrasi” bukan “terverifikasi” tanpa provider.
+- Catat owner, dependensi, kriteria penerimaan, bukti uji, dan risiko untuk setiap pekerjaan.
+- Perbarui roadmap setelah pilot/feedback, bukan berdasarkan asumsi atau tanggal tanpa kapasitas.
+
+## Dokumen pendukung AI
+
+- [Paket dokumentasi AI](ai/README.md)
+- [Peran agent](ai/agent.md)
+- [Skill pengembangan](ai/skill.md)
+- [Product brief F&B](ai/product-brief.md)
+- [Pedoman UX/UI POS](ai/ux-guidelines.md)
+- [Troubleshooting chatbot AI](ai/chatbot-troubleshooting.md)
+- [Checklist kesiapan komersial](ai/commercial-readiness.md)
+

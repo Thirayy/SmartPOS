@@ -278,7 +278,7 @@ export default function DashboardPage() {
             Ringkasan usaha
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Pantau performa penjualan dan kesehatan keuangan usaha Anda.
+            Pantau penjualan, pengeluaran, dan hal yang perlu perhatian.
           </p>
           <p className="mt-1 text-[11px] text-slate-400 dark:text-slate-500">
             Angka di bawah mengikuti periode yang dipilih. Tanpa filter berarti seluruh transaksi.
