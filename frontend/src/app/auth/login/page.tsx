@@ -50,7 +50,6 @@ export default function LoginPage() {
         body: JSON.stringify({ email: username.trim(), password }),
       }) as AuthResponse;
 
-      localStorage.setItem("smartpos_access_token", session.access_token);
       localStorage.setItem("smartpos_user_id", String(session.user_id));
       if (session.business_id !== null) {
         localStorage.setItem("smartpos_business_id", String(session.business_id));
@@ -88,7 +87,6 @@ export default function LoginPage() {
         }),
       }) as AuthResponse;
 
-      localStorage.setItem("smartpos_access_token", session.access_token);
       localStorage.setItem("smartpos_user_id", String(session.user_id));
       if (session.business_id !== null) {
         localStorage.setItem("smartpos_business_id", String(session.business_id));

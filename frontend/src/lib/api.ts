@@ -1,10 +1,24 @@
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1").replace(/\/+$/, "");
+const CSRF_COOKIE_NAME = "smartpos_csrf_token";
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 export function getBusinessId(): number | null {
   if (typeof window === "undefined") return null;
 
   const businessId = Number(window.localStorage.getItem("smartpos_business_id"));
   return Number.isSafeInteger(businessId) && businessId > 0 ? businessId : null;
+}
+
+function getCsrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+
+  const prefix = `${CSRF_COOKIE_NAME}=`;
+  const match = document.cookie
+    .split(";")
+    .map((part) => part.trim())
+    .find((part) => part.startsWith(prefix));
+
+  return match ? decodeURIComponent(match.slice(prefix.length)) : null;
 }
 
 function resolveRequestUrl(endpoint: string) {
@@ -29,14 +43,22 @@ function buildHeaders(options: RequestInit) {
   if (!isFormData && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
-  const token = typeof window === "undefined" ? null : window.localStorage.getItem("smartpos_access_token");
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+
+  const method = (options.method || "GET").toUpperCase();
+  if (!SAFE_METHODS.has(method)) {
+    const csrfToken = getCsrfToken();
+    if (csrfToken) {
+      headers.set("X-CSRF-Token", csrfToken);
+    }
+  }
+
   return headers;
 }
 
 export async function fetchApi(endpoint: string, options: RequestInit = {}) {
   const res = await fetch(resolveRequestUrl(endpoint), {
     ...options,
+    credentials: "include",
     headers: buildHeaders(options),
   });
 
@@ -57,6 +79,7 @@ export async function streamApi(
 ) {
   const res = await fetch(resolveRequestUrl(endpoint), {
     ...options,
+    credentials: "include",
     headers: buildHeaders(options),
   });
 

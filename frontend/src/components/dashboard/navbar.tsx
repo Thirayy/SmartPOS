@@ -122,7 +122,6 @@ export function DashboardNavbar() {
   const handleLogout = () => {
     setShowLogoutModal(false);
     localStorage.removeItem("auth_token");
-    localStorage.removeItem("smartpos_access_token");
     localStorage.removeItem("smartpos_user_id");
     localStorage.removeItem("smartpos_role");
     localStorage.removeItem("smartpos_business_id");

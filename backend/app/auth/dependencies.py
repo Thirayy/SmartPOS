@@ -1,6 +1,7 @@
 from dataclasses import dataclass
+import secrets
 
-from fastapi import Depends, HTTPException
+from fastapi import Depends, HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError, jwt
 from sqlalchemy.orm import Session
@@ -10,6 +11,11 @@ from app.businesses.models import Business
 from app.core.config import settings
 from app.core.database import get_db
 from app.members.models import ROLE_OWNER, BusinessMember
+
+ACCESS_COOKIE_NAME = "smartpos_access_token"
+CSRF_COOKIE_NAME = "smartpos_csrf_token"
+CSRF_HEADER_NAME = "X-CSRF-Token"
+SAFE_HTTP_METHODS = {"GET", "HEAD", "OPTIONS"}
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -22,19 +28,33 @@ class BusinessAccess:
 
 
 def get_current_user(
+    request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
-    if credentials is None:
+    cookie_token = request.cookies.get(ACCESS_COOKIE_NAME)
+    bearer_token = credentials.credentials if credentials is not None else None
+    token = cookie_token or bearer_token
+
+    if not token:
         raise HTTPException(
             status_code=401,
             detail="Silakan login untuk mengakses data bisnis",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    if cookie_token and not bearer_token and request.method.upper() not in SAFE_HTTP_METHODS:
+        csrf_cookie = request.cookies.get(CSRF_COOKIE_NAME)
+        csrf_header = request.headers.get(CSRF_HEADER_NAME)
+        if not csrf_cookie or not csrf_header or not secrets.compare_digest(csrf_cookie, csrf_header):
+            raise HTTPException(
+                status_code=403,
+                detail="Token CSRF tidak valid atau hilang",
+            )
+
     try:
         payload = jwt.decode(
-            credentials.credentials,
+            token,
             settings.SECRET_KEY,
             algorithms=[settings.ALGORITHM],
         )

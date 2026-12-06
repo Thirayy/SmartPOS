@@ -1,13 +1,14 @@
 from datetime import datetime, timedelta, timezone
 import base64
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+import secrets
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from sqlalchemy.orm import Session
 from jose import jwt
 from app.core.database import get_db
 from app.auth.models import User
 from app.businesses.models import Business
 from app.auth.schemas import PasswordUpdate, TokenResponse, UserCreate, UserLogin, UserProfile, UserProfileUpdate
-from app.auth.dependencies import get_current_user
+from app.auth.dependencies import ACCESS_COOKIE_NAME, CSRF_COOKIE_NAME, get_current_user
 from app.auth.passwords import pwd_context
 from app.core.config import settings
 from app.members.models import ROLE_OWNER, BusinessMember
@@ -31,12 +32,35 @@ def create_access_token(user: User) -> str:
     )
 
 
+def _set_auth_cookies(response: Response, access_token: str) -> None:
+    max_age = settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
+    csrf_token = secrets.token_urlsafe(32)
+    response.set_cookie(
+        key=ACCESS_COOKIE_NAME,
+        value=access_token,
+        httponly=True,
+        secure=settings.COOKIE_SECURE,
+        samesite=settings.COOKIE_SAMESITE,
+        max_age=max_age,
+        path="/",
+    )
+    response.set_cookie(
+        key=CSRF_COOKIE_NAME,
+        value=csrf_token,
+        httponly=False,
+        secure=settings.COOKIE_SECURE,
+        samesite=settings.COOKIE_SAMESITE,
+        max_age=max_age,
+        path="/",
+    )
+
+
 @router.post("/register", response_model=TokenResponse)
-def register(user_data: UserCreate, db: Session = Depends(get_db)):
+def register(user_data: UserCreate, response: Response, db: Session = Depends(get_db)):
     existing_user = db.query(User).filter(User.email == user_data.email).first()
     if existing_user:
         raise HTTPException(status_code=400, detail="Email sudah terdaftar")
-    
+
     hashed_password = pwd_context.hash(user_data.password)
     new_user = User(
         email=user_data.email,
@@ -65,9 +89,12 @@ def register(user_data: UserCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(new_user)
     db.refresh(business)
-    
+
+    access_token = create_access_token(new_user)
+    _set_auth_cookies(response, access_token)
+
     return {
-        "access_token": create_access_token(new_user),
+        "access_token": access_token,
         "token_type": "bearer",
         "role": new_user.role,
         "full_name": new_user.full_name,
@@ -75,12 +102,13 @@ def register(user_data: UserCreate, db: Session = Depends(get_db)):
         "business_id": business.id,
     }
 
+
 @router.post("/login", response_model=TokenResponse)
-def login(creds: UserLogin, db: Session = Depends(get_db)):
+def login(creds: UserLogin, response: Response, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.email == creds.email).first()
     if not user or not pwd_context.verify(creds.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Email atau password salah")
-        
+
     membership = (
         db.query(BusinessMember)
         .filter(
@@ -100,8 +128,11 @@ def login(creds: UserLogin, db: Session = Depends(get_db)):
         business_id = None
         role = user.role
 
+    access_token = create_access_token(user)
+    _set_auth_cookies(response, access_token)
+
     return {
-        "access_token": create_access_token(user),
+        "access_token": access_token,
         "token_type": "bearer",
         "role": role,
         "full_name": user.full_name,
@@ -109,6 +140,11 @@ def login(creds: UserLogin, db: Session = Depends(get_db)):
         "business_id": business_id,
     }
 
+@router.post("/logout")
+def logout(response: Response):
+    response.delete_cookie(key=ACCESS_COOKIE_NAME, path="/")
+    response.delete_cookie(key=CSRF_COOKIE_NAME, path="/")
+    return {"message": "Berhasil logout"}
 
 @router.get("/me", response_model=UserProfile)
 def get_profile(current_user: User = Depends(get_current_user)):

@@ -1,6 +1,8 @@
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-
+from fastapi import FastAPI
+from typing import AsyncGenerator, Literal
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import Field, field_validator
 from pydantic import ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -21,6 +23,8 @@ class Settings(BaseSettings):
     SECRET_KEY: str = Field(min_length=32)
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 1440
+    COOKIE_SECURE: bool = True
+    COOKIE_SAMESITE: Literal["lax", "strict", "none"] = "lax"
     CORS_ORIGINS: list[str] = ["http://localhost:3000"]
     APP_TIMEZONE: str = "Asia/Jakarta"
     AI_API_KEY: str | None = None
