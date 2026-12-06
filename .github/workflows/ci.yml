@@ -14,19 +14,19 @@ jobs:
         image: pgvector/pgvector:pg15
         env:
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: admin123
+          POSTGRES_PASSWORD: postgres
           POSTGRES_DB: smartpos_db
         ports:
-          - 5432:5432
+          - 5433:5432
         options: >-
-          --health-cmd pg_isready
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
+          --health-cmd="pg_isready -U postgres -d smartpos_db"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
     env:
       SECRET_KEY: test-secret-key-0123456789abcdef0123456789
       ALGORITHM: HS256
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/smartpos_db
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/smartpos_db
       CORS_ORIGINS: '["http://localhost:3000"]'
     steps:
       - uses: actions/checkout@v4
@@ -37,13 +37,23 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements-dev.txt
       - name: Install dependencies
-        run: pip install -r backend/requirements-dev.txt
+        run: |
+          pip install -r backend/requirements.txt
+          pip install -r backend/requirements-dev.txt
+      - name: Verify database migrations
+        working-directory: backend
+        run: |
+          alembic upgrade head
+          alembic downgrade base
+          alembic upgrade head
       - name: Run backend tests
         working-directory: backend
         run: python -m pytest -q
 
   frontend:
     runs-on: ubuntu-latest
+    env:
+      NEXT_PUBLIC_API_URL: http://localhost:8000/api/v1
     steps:
       - uses: actions/checkout@v4
       - name: Set up Node
