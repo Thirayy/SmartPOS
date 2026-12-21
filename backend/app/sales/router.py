@@ -21,8 +21,8 @@ from app.auth.models import User
 from app.core.dates import utc_naive_bounds
 from app.core.database import get_db
 from app.members.models import ROLE_CASHIER
-from app.products.models import InventoryMovement, Product
-from app.sales.models import Sale, SaleItem
+from app.products.models import InventoryMovement, Product, ProductOptionGroup, ProductOptionItem
+from app.sales.models import Sale, SaleItem, SaleItemOption
 from app.sales.schemas import (
     CheckoutRequest,
     SaleCancelRequest,
@@ -107,13 +107,13 @@ def checkout(
             )
 
     try:
-        quantities: dict[int, int] = {}
+        total_quantities: dict[int, int] = {}
         for item_req in req.items:
-            quantities[item_req.product_id] = (
-                quantities.get(item_req.product_id, 0) + item_req.quantity
+            total_quantities[item_req.product_id] = (
+                total_quantities.get(item_req.product_id, 0) + item_req.quantity
             )
 
-        product_ids = sorted(quantities)
+        product_ids = sorted(total_quantities)
         products = (
             db.query(Product)
             .filter(
@@ -133,10 +133,6 @@ def checkout(
             if existing_sale:
                 return existing_sale
 
-        total_amount = Decimal("0.00")
-        total_cost = Decimal("0.00")
-        sale_items_data = []
-
         for product_id in product_ids:
             product = products_by_id.get(product_id)
             if not product:
@@ -144,15 +140,12 @@ def checkout(
                     status_code=404,
                     detail=f"Produk ID {product_id} tidak ditemukan",
                 )
-
             if not product.is_active:
                 raise HTTPException(
                     status_code=400,
                     detail=f"Produk '{product.name}' sudah tidak aktif",
                 )
-
-            quantity = quantities[product_id]
-            if product.stock < quantity:
+            if product.stock < total_quantities[product_id]:
                 raise HTTPException(
                     status_code=400,
                     detail=(
@@ -161,8 +154,77 @@ def checkout(
                     ),
                 )
 
-            subtotal = product.selling_price * quantity
-            cost_subtotal = product.cost_price * quantity
+        option_groups = (
+            db.query(ProductOptionGroup)
+            .filter(
+                ProductOptionGroup.product_id.in_(product_ids),
+                ProductOptionGroup.business_id == business_id,
+                ProductOptionGroup.is_active.is_(True),
+            )
+            .all()
+        )
+        groups_by_product: dict[int, list[ProductOptionGroup]] = {pid: [] for pid in product_ids}
+        for group in option_groups:
+            groups_by_product[group.product_id].append(group)
+
+        total_amount = Decimal("0.00")
+        total_cost = Decimal("0.00")
+        sale_items_data = []
+
+        for item_req in req.items:
+            product = products_by_id[item_req.product_id]
+            if len(item_req.option_item_ids) != len(set(item_req.option_item_ids)):
+                raise HTTPException(
+                    status_code=400,
+                    detail=f"Pilihan opsi pada '{product.name}' tidak boleh duplikat",
+                )
+
+            product_groups = groups_by_product.get(product.id, [])
+            active_items_by_id: dict[int, tuple[ProductOptionGroup, ProductOptionItem]] = {}
+            for group in product_groups:
+                for opt_item in group.items:
+                    if opt_item.is_active:
+                        active_items_by_id[opt_item.id] = (group, opt_item)
+
+            selected_by_group: dict[int, list[ProductOptionItem]] = {g.id: [] for g in product_groups}
+            selected_snapshots = []
+            options_delta_total = Decimal("0.00")
+
+            for opt_id in item_req.option_item_ids:
+                pair = active_items_by_id.get(opt_id)
+                if pair is None:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Opsi ID {opt_id} tidak valid atau tidak aktif untuk '{product.name}'",
+                    )
+                group, opt_item = pair
+                selected_by_group[group.id].append(opt_item)
+                options_delta_total += opt_item.price_delta
+                selected_snapshots.append(
+                    {
+                        "option_item_id": opt_item.id,
+                        "group_name_snapshot": group.name,
+                        "option_name_snapshot": opt_item.name,
+                        "price_delta_snapshot": opt_item.price_delta,
+                    }
+                )
+
+            for group in product_groups:
+                chosen_count = len(selected_by_group[group.id])
+                if chosen_count < group.min_selections:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Pilih minimal {group.min_selections} opsi pada '{group.name}' untuk '{product.name}'",
+                    )
+                if chosen_count > group.max_selections:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"Maksimal {group.max_selections} opsi pada '{group.name}' untuk '{product.name}'",
+                    )
+
+            unit_selling_price = product.selling_price + options_delta_total
+            subtotal = unit_selling_price * item_req.quantity
+            cost_subtotal = product.cost_price * item_req.quantity
 
             total_amount += subtotal
             total_cost += cost_subtotal
@@ -170,10 +232,13 @@ def checkout(
             sale_items_data.append(
                 {
                     "product": product,
-                    "quantity": quantity,
-                    "unit_selling_price": product.selling_price,
+                    "quantity": item_req.quantity,
+                    "base_unit_price": product.selling_price,
+                    "unit_selling_price": unit_selling_price,
                     "unit_cost_price": product.cost_price,
                     "subtotal": subtotal,
+                    "note": item_req.note,
+                    "selected_snapshots": selected_snapshots,
                 }
             )
 
@@ -210,26 +275,40 @@ def checkout(
 
         for item_data in sale_items_data:
             prod = item_data["product"]
-
-            db.add(
-                SaleItem(
-                    sale_id=new_sale.id,
-                    product_id=prod.id,
-                    quantity=item_data["quantity"],
-                    unit_selling_price=item_data["unit_selling_price"],
-                    unit_cost_price=item_data["unit_cost_price"],
-                    subtotal=item_data["subtotal"],
-                )
+            sale_item = SaleItem(
+                sale_id=new_sale.id,
+                product_id=prod.id,
+                quantity=item_data["quantity"],
+                base_unit_price=item_data["base_unit_price"],
+                unit_selling_price=item_data["unit_selling_price"],
+                unit_cost_price=item_data["unit_cost_price"],
+                subtotal=item_data["subtotal"],
+                note=item_data["note"],
             )
+            db.add(sale_item)
+            db.flush()
 
-            prod.stock -= item_data["quantity"]
+            for snap in item_data["selected_snapshots"]:
+                db.add(
+                    SaleItemOption(
+                        sale_item_id=sale_item.id,
+                        option_item_id=snap["option_item_id"],
+                        group_name_snapshot=snap["group_name_snapshot"],
+                        option_name_snapshot=snap["option_name_snapshot"],
+                        price_delta_snapshot=snap["price_delta_snapshot"],
+                    )
+                )
 
+        for product_id in product_ids:
+            prod = products_by_id[product_id]
+            deducted_qty = total_quantities[product_id]
+            prod.stock -= deducted_qty
             db.add(
                 InventoryMovement(
                     product_id=prod.id,
                     business_id=business_id,
                     movement_type="SALE",
-                    quantity=item_data["quantity"],
+                    quantity=deducted_qty,
                     reference_sale_id=new_sale.id,
                     user_id=current_user.id,
                     reason=f"POS Sale {transaction_number}",
@@ -264,7 +343,7 @@ def checkout(
 
         db.refresh(new_sale)
         return new_sale
-
+    
     except Exception as e:
         db.rollback()
         if isinstance(e, HTTPException):

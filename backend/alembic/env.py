@@ -10,8 +10,8 @@ from app.auth.models import User, Session  # noqa: F401
 from app.audit.models import AuditLog  # noqa: F401
 from app.businesses.models import Business  # noqa: F401
 from app.members.models import BusinessMember  # noqa: F401
-from app.products.models import Product, InventoryMovement  # noqa: F401
-from app.sales.models import Sale, SaleItem  # noqa: F401
+from app.products.models import Product, ProductOptionGroup, ProductOptionItem, InventoryMovement  # noqa: F401
+from app.sales.models import Sale, SaleItem, SaleItemOption  # noqa: F401
 from app.expenses.models import Expense  # noqa: F401
 from app.shifts.models import Shift  # noqa: F401
 from app.ai.models import AIChatMessage, AIConversation  # noqa: F401

@@ -18,7 +18,7 @@ from app.sales.router import router as sales_router
 from app.shifts.router import router as shifts_router
 from app.businesses.models import Business
 from app.members.models import ROLE_OWNER, BusinessMember
-
+from app.products.options_router import router as product_options_router
 
 def _backfill_owner_memberships() -> None:
     with SessionLocal() as db:
@@ -71,6 +71,7 @@ for router in (
     businesses_router,
     members_router,
     products_router,
+    product_options_router,
     expenses_router,
     reports_router,
     ai_router,

@@ -1,7 +1,17 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { AlertTriangle, ArrowUpDown, Ban, Package, Pencil, Plus, Search, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowUpDown,
+  Ban,
+  Package,
+  Pencil,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  X,
+} from "lucide-react";
 import { fetchApi, getBusinessId } from "@/lib/api";
 import { isManagerRole, useSessionRole } from "@/lib/session";
 import { Badge } from "@/components/ui/badge";
@@ -10,6 +20,7 @@ import { Card } from "@/components/ui/card";
 import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/states";
+import { ProductOptionsModal } from "@/components/products/ProductOptionsModal";
 import {
   cn,
   formatNumber,
@@ -114,6 +125,8 @@ export default function ProductsPage() {
   const [deactivating, setDeactivating] = useState<Product | null>(null);
   const [deleteError, setDeleteError] = useState("");
   const [deleteSaving, setDeleteSaving] = useState(false);
+
+  const [managingOptions, setManagingOptions] = useState<Product | null>(null);
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
@@ -534,7 +547,7 @@ export default function ProductsPage() {
                       </div>
 
                       {canManage ? (
-                        <div className="mt-3 grid grid-cols-3 gap-1.5">
+                        <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
                           <button
                             type="button"
                             onClick={() => openEdit(product)}
@@ -543,6 +556,15 @@ export default function ProductsPage() {
                           >
                             <Pencil className="h-3.5 w-3.5" />
                             Ubah
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setManagingOptions(product)}
+                            aria-label={`Atur varian ${product.name}`}
+                            className="flex h-9 items-center justify-center gap-1 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-500 transition hover:bg-emerald-50 hover:text-emerald-600 active:scale-95 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-emerald-500/10 dark:hover:text-emerald-300"
+                          >
+                            <SlidersHorizontal className="h-3.5 w-3.5" />
+                            Varian
                           </button>
                           <button
                             type="button"
@@ -655,6 +677,15 @@ export default function ProductsPage() {
                               className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-100 hover:text-slate-700 active:scale-95 dark:hover:bg-slate-800 dark:hover:text-slate-100"
                             >
                               <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setManagingOptions(product)}
+                              aria-label={`Atur varian ${product.name}`}
+                              title="Varian & modifier"
+                              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-emerald-50 hover:text-emerald-600 active:scale-95 dark:hover:bg-emerald-500/10 dark:hover:text-emerald-300"
+                            >
+                              <SlidersHorizontal className="h-3.5 w-3.5" />
                             </button>
                             <button
                               type="button"
@@ -982,6 +1013,15 @@ export default function ProductsPage() {
           Nonaktifkan <span className="font-bold">{deactivating?.name}</span>? Riwayat penjualan tetap tersimpan.
         </p>
       </Modal>
+
+      {businessId !== null && managingOptions !== null ? (
+        <ProductOptionsModal
+          key={managingOptions.id}
+          businessId={businessId}
+          product={managingOptions}
+          onClose={() => setManagingOptions(null)}
+        />
+      ) : null}
     </div>
   );
 }

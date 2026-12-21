@@ -1,13 +1,25 @@
-from pydantic import BaseModel, Field, field_validator
-from decimal import Decimal
 from datetime import datetime
+from decimal import Decimal
 from typing import List, Optional
+from pydantic import BaseModel, Field, field_validator
 
 ALLOWED_PAYMENT_METHODS = {"CASH", "TRANSFER", "QRIS"}
+
 
 class SaleItemRequest(BaseModel):
     product_id: int
     quantity: int = Field(gt=0)
+    option_item_ids: List[int] = Field(default_factory=list)
+    note: Optional[str] = Field(default=None, max_length=255)
+
+    @field_validator("note")
+    @classmethod
+    def normalize_note(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
+
 
 class CheckoutRequest(BaseModel):
     payment_method: str  # CASH, TRANSFER, QRIS
@@ -32,17 +44,33 @@ class CheckoutRequest(BaseModel):
         normalized = value.strip()
         return normalized or None
 
+
+class SaleItemOptionResponse(BaseModel):
+    id: int
+    option_item_id: Optional[int] = None
+    group_name_snapshot: str
+    option_name_snapshot: str
+    price_delta_snapshot: Decimal
+
+    class Config:
+        from_attributes = True
+
+
 class SaleItemResponse(BaseModel):
     id: int
     product_id: int
     product_name: str
     quantity: int
+    base_unit_price: Optional[Decimal] = None
     unit_selling_price: Decimal
     unit_cost_price: Decimal
     subtotal: Decimal
+    note: Optional[str] = None
+    selected_options: List[SaleItemOptionResponse] = []
 
     class Config:
         from_attributes = True
+
 
 class SaleCancelRequest(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
