@@ -1,7 +1,7 @@
 import hashlib
 import uuid
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -18,6 +18,7 @@ from app.auth.dependencies import (
     require_roles,
 )
 from app.auth.models import User
+from app.businesses.models import Business
 from app.core.dates import utc_naive_bounds
 from app.core.database import get_db
 from app.members.models import ROLE_CASHIER
@@ -38,6 +39,11 @@ router = APIRouter(
 
 SALE_AUDIT_FIELDS = (
     "transaction_number",
+    "order_type",
+    "table_number",
+    "subtotal",
+    "tax_rate_snapshot",
+    "tax_amount",
     "total_amount",
     "total_cost",
     "discount",
@@ -70,6 +76,7 @@ def _find_sale_by_transaction_number(
 def checkout(
     business_id: int,
     req: CheckoutRequest,
+    business: Business = Depends(authorize_business_access),
     current_user: User = Depends(get_current_user),
     access: BusinessAccess = Depends(get_business_access),
     db: Session = Depends(get_db),
@@ -167,7 +174,7 @@ def checkout(
         for group in option_groups:
             groups_by_product[group.product_id].append(group)
 
-        total_amount = Decimal("0.00")
+        items_subtotal = Decimal("0.00")
         total_cost = Decimal("0.00")
         sale_items_data = []
 
@@ -223,10 +230,10 @@ def checkout(
                     )
 
             unit_selling_price = product.selling_price + options_delta_total
-            subtotal = unit_selling_price * item_req.quantity
+            line_subtotal = unit_selling_price * item_req.quantity
             cost_subtotal = product.cost_price * item_req.quantity
 
-            total_amount += subtotal
+            items_subtotal += line_subtotal
             total_cost += cost_subtotal
 
             sale_items_data.append(
@@ -236,19 +243,29 @@ def checkout(
                     "base_unit_price": product.selling_price,
                     "unit_selling_price": unit_selling_price,
                     "unit_cost_price": product.cost_price,
-                    "subtotal": subtotal,
+                    "subtotal": line_subtotal,
                     "note": item_req.note,
                     "selected_snapshots": selected_snapshots,
                 }
             )
 
-        if req.discount > total_amount:
+        if req.discount > items_subtotal:
             raise HTTPException(
                 status_code=400,
                 detail="Diskon tidak boleh melebihi subtotal belanja",
             )
 
-        final_amount = total_amount - req.discount
+        taxable_amount = items_subtotal - req.discount
+        if business.tax_enabled:
+            tax_rate_snapshot = Decimal(str(business.tax_rate))
+            tax_amount = (
+                taxable_amount * tax_rate_snapshot / Decimal("100")
+            ).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        else:
+            tax_rate_snapshot = Decimal("0.00")
+            tax_amount = Decimal("0.00")
+
+        final_amount = taxable_amount + tax_amount
 
         if req.amount_received < final_amount:
             raise HTTPException(
@@ -261,6 +278,11 @@ def checkout(
         new_sale = Sale(
             business_id=business_id,
             transaction_number=transaction_number,
+            order_type=req.order_type,
+            table_number=req.table_number,
+            subtotal=items_subtotal,
+            tax_rate_snapshot=tax_rate_snapshot,
+            tax_amount=tax_amount,
             total_amount=final_amount,
             total_cost=total_cost,
             discount=req.discount,
@@ -343,7 +365,7 @@ def checkout(
 
         db.refresh(new_sale)
         return new_sale
-    
+
     except Exception as e:
         db.rollback()
         if isinstance(e, HTTPException):

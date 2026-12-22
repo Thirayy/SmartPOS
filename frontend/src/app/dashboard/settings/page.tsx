@@ -31,6 +31,9 @@ interface BusinessProfile {
   name: string;
   category: string;
   location: string;
+  tax_enabled?: boolean;
+  tax_name?: string;
+  tax_rate?: number | string;
 }
 
 function subscribeAppearance(callback: () => void) {
@@ -67,6 +70,9 @@ export default function SettingsPage() {
   const [category, setCategory] = useState<string>("");
   const [location, setLocation] = useState<string>("");
   const [loadingStore, setLoadingStore] = useState<boolean>(false);
+  const [taxEnabled, setTaxEnabled] = useState<boolean>(false);
+  const [taxName, setTaxName] = useState<string>("PB1");
+  const [taxRate, setTaxRate] = useState<string>("10");
 
   const [fullName, setFullName] = useState<string>("");
   const [email, setEmail] = useState<string>("");
@@ -112,6 +118,13 @@ export default function SettingsPage() {
         setStoreName(business.name);
         setCategory(business.category);
         setLocation(business.location);
+        setTaxEnabled(Boolean(business.tax_enabled));
+        setTaxName(business.tax_name || "PB1");
+        setTaxRate(
+          business.tax_rate !== undefined && business.tax_rate !== null
+            ? String(Number(business.tax_rate))
+            : "10"
+        );
       } else {
         setDataError("Sesi bisnis tidak ditemukan. Informasi toko tidak tersedia.");
       }
@@ -178,6 +191,21 @@ export default function SettingsPage() {
     setDataError("");
     setSaveMessage("");
     const businessId = getBusinessId();
+
+    const parsedTaxRate = Number(taxRate);
+    if (taxEnabled) {
+      if (!taxName.trim()) {
+        setDataError("Nama pajak wajib diisi (contoh: PB1).");
+        setLoadingStore(false);
+        return;
+      }
+      if (!Number.isFinite(parsedTaxRate) || parsedTaxRate < 0 || parsedTaxRate > 100) {
+        setDataError("Tarif pajak harus berada di antara 0% hingga 100%.");
+        setLoadingStore(false);
+        return;
+      }
+    }
+
     try {
       if (businessId === null) throw new Error("Sesi bisnis tidak ditemukan. Silakan masuk kembali.");
       const business = await fetchApi(`/businesses/${businessId}`, {
@@ -186,12 +214,22 @@ export default function SettingsPage() {
           name: storeName.trim(),
           category: category.trim(),
           location: location.trim(),
+          tax_enabled: taxEnabled,
+          tax_name: taxName.trim() || "PB1",
+          tax_rate: Number.isFinite(parsedTaxRate) ? parsedTaxRate : 0,
         }),
       }) as BusinessProfile;
       setStoreName(business.name);
       setCategory(business.category);
       setLocation(business.location);
-      setSaveMessage("Informasi toko berhasil diperbarui.");
+      setTaxEnabled(Boolean(business.tax_enabled));
+      setTaxName(business.tax_name || "PB1");
+      setTaxRate(
+        business.tax_rate !== undefined && business.tax_rate !== null
+          ? String(Number(business.tax_rate))
+          : "10"
+      );
+      setSaveMessage("Informasi toko dan pengaturan pajak berhasil diperbarui.");
     } catch (error) {
       setDataError(error instanceof Error ? error.message : "Gagal menyimpan data toko.");
     } finally {
@@ -566,6 +604,79 @@ export default function SettingsPage() {
               />
             </div>
           </div>
+
+          {/* Pengaturan Pajak Restoran / PB1 */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900 space-y-4">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                  Pajak Restoran / PB1 (Opsional)
+                </h2>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  Jika aktif, pajak dihitung otomatis setelah diskon pada layar kasir dan dipisahkan dari omzet bersih di laporan. Sesuaikan tarif dengan ketentuan pajak daerah usaha Anda.
+                </p>
+              </div>
+              <label className="relative inline-flex cursor-pointer items-center shrink-0">
+                <input
+                  id="business-tax-enabled"
+                  type="checkbox"
+                  checked={taxEnabled}
+                  onChange={(e) => setTaxEnabled(e.target.checked)}
+                  className="peer sr-only"
+                />
+                <div className="h-6 w-11 rounded-full bg-slate-200 transition peer-checked:bg-indigo-600 peer-focus:ring-2 peer-focus:ring-indigo-500/30 dark:bg-slate-700 after:absolute after:left-0.5 after:top-0.5 after:h-5 after:w-5 after:rounded-full after:bg-white after:transition-all peer-checked:after:translate-x-5" />
+                <span className="sr-only">Aktifkan pajak restoran</span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="business-tax-name" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Label Pajak di Struk
+                </label>
+                <input
+                  id="business-tax-name"
+                  type="text"
+                  maxLength={50}
+                  disabled={!taxEnabled}
+                  value={taxName}
+                  onChange={(e) => setTaxName(e.target.value)}
+                  placeholder="Contoh: PB1 atau Pajak Restoran"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs font-semibold text-slate-900 outline-none focus:border-indigo-500 disabled:opacity-50 dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+              <div>
+                <label htmlFor="business-tax-rate" className="mb-1 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Tarif Pajak (%)
+                </label>
+                <input
+                  id="business-tax-rate"
+                  type="number"
+                  step="0.01"
+                  min="0"
+                  max="100"
+                  disabled={!taxEnabled}
+                  value={taxRate}
+                  onChange={(e) => setTaxRate(e.target.value)}
+                  placeholder="10"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 p-2.5 text-xs font-semibold text-slate-900 outline-none focus:border-indigo-500 disabled:opacity-50 dark:border-slate-800 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+            </div>
+
+            {taxEnabled && (
+              <div className="rounded-xl bg-slate-50 px-3.5 py-2.5 text-xs text-slate-600 dark:bg-slate-800/50 dark:text-slate-300">
+                Simulasi subtotal <span className="font-bold">Rp50.000</span>:{" "}
+                <span className="font-semibold">{taxName.trim() || "PB1"} ({Number(taxRate) || 0}%)</span>{" "}
+                = <span className="font-bold">Rp{Math.round(50000 * (Number(taxRate) || 0) / 100).toLocaleString("id-ID")}</span>{" "}
+                → Total bayar{" "}
+                <span className="font-bold text-indigo-700 dark:text-indigo-300">
+                  Rp{(50000 + Math.round(50000 * (Number(taxRate) || 0) / 100)).toLocaleString("id-ID")}
+                </span>
+              </div>
+            )}
+          </div>
+
           <button
             type="submit"
             disabled={loadingStore || loadingData}

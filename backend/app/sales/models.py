@@ -10,6 +10,11 @@ class Sale(Base):
     id = Column(Integer, primary_key=True, index=True)
     business_id = Column(Integer, ForeignKey("businesses.id"), nullable=False)
     transaction_number = Column(String, unique=True, nullable=False)
+    order_type = Column(String(20), nullable=False, default="DINE_IN", server_default="DINE_IN")
+    table_number = Column(String(32), nullable=True)
+    subtotal = Column(Numeric(12, 2), nullable=True)
+    tax_rate_snapshot = Column(Numeric(5, 2), nullable=False, default=0, server_default="0")
+    tax_amount = Column(Numeric(12, 2), nullable=False, default=0, server_default="0")
     total_amount = Column(Numeric(12, 2), nullable=False)
     total_cost = Column(Numeric(12, 2), nullable=False)  # COGS total
     discount = Column(Numeric(12, 2), default=0)

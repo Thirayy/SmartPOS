@@ -31,6 +31,12 @@ def update_business(
     business.name = business_data.name
     business.category = business_data.category
     business.location = business_data.location
+    if business_data.tax_enabled is not None:
+        business.tax_enabled = business_data.tax_enabled
+    if business_data.tax_name is not None:
+        business.tax_name = business_data.tax_name
+    if business_data.tax_rate is not None:
+        business.tax_rate = business_data.tax_rate
     db.commit()
     db.refresh(business)
     return business

@@ -56,6 +56,12 @@ const paymentLabels: Record<string, string> = {
   QRIS: "QRIS",
 };
 
+const orderTypeLabels: Record<string, string> = {
+  DINE_IN: "Dine-in",
+  TAKEAWAY: "Takeaway",
+  DELIVERY: "Delivery",
+};
+
 function SalesSkeleton() {
   return (
     <div className="space-y-2.5">
@@ -367,6 +373,10 @@ export default function SalesHistoryPage() {
                             <p className="font-mono text-xs font-bold text-indigo-700 dark:text-indigo-300">
                               {sale.transaction_number}
                             </p>
+                            <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                              {orderTypeLabels[sale.order_type ?? "DINE_IN"] ?? sale.order_type}
+                              {sale.table_number ? ` · Meja ${sale.table_number}` : ""}
+                            </p>
                             <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500 sm:hidden">
                               {formatDateTime(sale.created_at)}
                             </p>
@@ -453,6 +463,10 @@ export default function SalesHistoryPage() {
                     {selectedSale.status === "CANCELLED" ? "Dibatalkan" : "Selesai"}
                   </Badge>
                   <Badge tone="slate">
+                    {orderTypeLabels[selectedSale.order_type ?? "DINE_IN"] ?? selectedSale.order_type}
+                    {selectedSale.table_number ? ` · Meja ${selectedSale.table_number}` : ""}
+                  </Badge>
+                  <Badge tone="slate">
                     {paymentLabels[selectedSale.payment_method] ?? selectedSale.payment_method}
                   </Badge>
                   <Badge tone="slate">
@@ -461,14 +475,30 @@ export default function SalesHistoryPage() {
                   </Badge>
                 </div>
 
-                <div className="mt-3 max-h-56 space-y-2 overflow-y-auto border-y border-slate-200 py-3 dark:border-slate-700">
+                <div className="mt-3 max-h-56 space-y-2.5 overflow-y-auto border-y border-slate-200 py-3 dark:border-slate-700">
                   {selectedSale.items?.map((item) => (
                     <div key={item.id} className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
                           {item.product_name}
                         </p>
-                        <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                        {item.selected_options && item.selected_options.length > 0 ? (
+                          <p className="mt-0.5 text-[10px] leading-snug text-indigo-700 dark:text-indigo-300">
+                            {item.selected_options
+                              .map((opt) =>
+                                Number(opt.price_delta_snapshot) > 0
+                                  ? `${opt.option_name_snapshot} (+${formatRupiah(opt.price_delta_snapshot)})`
+                                  : opt.option_name_snapshot
+                              )
+                              .join(", ")}
+                          </p>
+                        ) : null}
+                        {item.note ? (
+                          <p className="mt-0.5 text-[10px] italic text-slate-500 dark:text-slate-400">
+                            Catatan: {item.note}
+                          </p>
+                        ) : null}
+                        <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
                           {item.quantity}x @ {formatRupiah(item.unit_selling_price)}
                         </p>
                       </div>
@@ -481,9 +511,27 @@ export default function SalesHistoryPage() {
 
                 <div className="mt-3 space-y-1.5">
                   <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                    <span>Subtotal</span>
+                    <span>
+                      {formatRupiah(
+                        selectedSale.subtotal !== undefined && selectedSale.subtotal !== null
+                          ? selectedSale.subtotal
+                          : Number(selectedSale.total_amount) +
+                              Number(selectedSale.discount || 0) -
+                              Number(selectedSale.tax_amount || 0)
+                      )}
+                    </span>
+                  </div>
+                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
                     <span>Diskon</span>
                     <span>{formatRupiah(selectedSale.discount)}</span>
                   </div>
+                  {Number(selectedSale.tax_amount || 0) > 0 ? (
+                    <div className="flex justify-between text-slate-500 dark:text-slate-400">
+                      <span>Pajak ({Number(selectedSale.tax_rate_snapshot || 0)}%)</span>
+                      <span>{formatRupiah(selectedSale.tax_amount || 0)}</span>
+                    </div>
+                  ) : null}
                   <div className="flex justify-between text-sm font-black text-slate-900 dark:text-white">
                     <span>Total</span>
                     <span className="text-indigo-700 dark:text-indigo-300">{formatRupiah(selectedSale.total_amount)}</span>

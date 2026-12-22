@@ -57,7 +57,8 @@ def get_dashboard_report(
     _validate_period(start_date, end_date)
 
     sales_query = db.query(
-        func.coalesce(func.sum(Sale.total_amount), Decimal("0.00")).label("omzet"),
+        func.coalesce(func.sum(Sale.total_amount), Decimal("0.00")).label("gross_sales"),
+        func.coalesce(func.sum(Sale.tax_amount), Decimal("0.00")).label("tax"),
         func.coalesce(func.sum(Sale.total_cost), Decimal("0.00")).label("cogs"),
         func.coalesce(func.count(Sale.id), 0).label("tx_count"),
     ).filter(
@@ -66,7 +67,9 @@ def get_dashboard_report(
     )
     sales_agg = _apply_sale_period(sales_query, start_date, end_date).first()
 
-    total_omzet = sales_agg.omzet
+    gross_sales = sales_agg.gross_sales
+    total_tax = sales_agg.tax
+    total_omzet = gross_sales - total_tax
     total_cogs = sales_agg.cogs
     total_transactions = sales_agg.tx_count
     estimated_gross_profit = total_omzet - total_cogs
@@ -107,6 +110,8 @@ def get_dashboard_report(
 
     return {
         "total_omzet": float(total_omzet),
+        "gross_sales": float(gross_sales),
+        "total_tax": float(total_tax),
         "total_transactions": int(total_transactions),
         "total_cogs": float(total_cogs),
         "estimated_gross_profit": float(estimated_gross_profit),

@@ -4,6 +4,7 @@ from typing import List, Optional
 from pydantic import BaseModel, Field, field_validator
 
 ALLOWED_PAYMENT_METHODS = {"CASH", "TRANSFER", "QRIS"}
+ALLOWED_ORDER_TYPES = {"DINE_IN", "TAKEAWAY", "DELIVERY"}
 
 
 class SaleItemRequest(BaseModel):
@@ -25,6 +26,8 @@ class CheckoutRequest(BaseModel):
     payment_method: str  # CASH, TRANSFER, QRIS
     amount_received: Decimal = Field(ge=0)
     discount: Decimal = Field(default=Decimal("0.00"), ge=0)
+    order_type: str = Field(default="DINE_IN")
+    table_number: Optional[str] = Field(default=None, max_length=32)
     items: List[SaleItemRequest] = Field(min_length=1)
     idempotency_key: Optional[str] = Field(default=None, max_length=128)
 
@@ -35,6 +38,22 @@ class CheckoutRequest(BaseModel):
         if normalized not in ALLOWED_PAYMENT_METHODS:
             raise ValueError("Metode pembayaran harus CASH, TRANSFER, atau QRIS")
         return normalized
+
+    @field_validator("order_type")
+    @classmethod
+    def validate_order_type(cls, value: str) -> str:
+        normalized = value.strip().upper()
+        if normalized not in ALLOWED_ORDER_TYPES:
+            raise ValueError("Tipe order harus DINE_IN, TAKEAWAY, atau DELIVERY")
+        return normalized
+
+    @field_validator("table_number")
+    @classmethod
+    def normalize_table_number(cls, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        return cleaned or None
 
     @field_validator("idempotency_key")
     @classmethod
@@ -88,6 +107,11 @@ class SaleResponse(BaseModel):
     id: int
     business_id: int
     transaction_number: str
+    order_type: str = "DINE_IN"
+    table_number: Optional[str] = None
+    subtotal: Optional[Decimal] = None
+    tax_rate_snapshot: Decimal = Decimal("0.00")
+    tax_amount: Decimal = Decimal("0.00")
     total_amount: Decimal
     total_cost: Decimal
     discount: Decimal

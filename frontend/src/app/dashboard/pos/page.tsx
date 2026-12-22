@@ -11,6 +11,10 @@ import {
   CreditCard,
   CheckCircle2,
   X,
+  UtensilsCrossed,
+  ShoppingBag,
+  Bike,
+  MessageSquare,
 } from "lucide-react";
 import { fetchApi, getBusinessId } from "@/lib/api";
 import {
@@ -26,6 +30,12 @@ interface Product {
   stock: number;
 }
 
+interface BusinessTaxConfig {
+  tax_enabled: boolean;
+  tax_name: string;
+  tax_rate: number | string;
+}
+
 interface SelectedOptionSummary {
   id: number;
   groupName: string;
@@ -35,6 +45,7 @@ interface SelectedOptionSummary {
 
 interface CartItem {
   cartKey: string;
+  matchSignature: string;
   productId: number;
   name: string;
   sku?: string;
@@ -46,7 +57,19 @@ interface CartItem {
   note: string;
 }
 
-function buildCartKey(productId: number, optionIds: number[], note: string): string {
+type OrderType = "DINE_IN" | "TAKEAWAY" | "DELIVERY";
+
+const ORDER_TYPE_OPTIONS: {
+  value: OrderType;
+  label: string;
+  Icon: React.ComponentType<{ className?: string }>;
+}[] = [
+  { value: "DINE_IN", label: "Dine-in", Icon: UtensilsCrossed },
+  { value: "TAKEAWAY", label: "Takeaway", Icon: ShoppingBag },
+  { value: "DELIVERY", label: "Delivery", Icon: Bike },
+];
+
+function buildMatchSignature(productId: number, optionIds: number[], note: string): string {
   const sortedIds = [...optionIds].sort((a, b) => a - b).join(",");
   return `${productId}|${sortedIds}|${note.trim()}`;
 }
@@ -58,11 +81,24 @@ function generateIdempotencyKey(): string {
   return `pos-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+function calculateTaxHalfUp(taxableAmount: number, taxRatePercent: number): number {
+  if (taxableAmount <= 0 || taxRatePercent <= 0) return 0;
+  return Math.round(taxableAmount * taxRatePercent + 1e-9) / 100;
+}
+
 export default function PosPage() {
   const businessId = getBusinessId();
   const [products, setProducts] = useState<Product[]>([]);
+  const [taxConfig, setTaxConfig] = useState<BusinessTaxConfig>({
+    tax_enabled: false,
+    tax_name: "PB1",
+    tax_rate: 10,
+  });
   const [search, setSearch] = useState("");
   const [cart, setCart] = useState<CartItem[]>([]);
+  const [editingNoteKey, setEditingNoteKey] = useState<string | null>(null);
+  const [orderType, setOrderType] = useState<OrderType>("DINE_IN");
+  const [tableNumber, setTableNumber] = useState("");
   const [paymentMethod, setPaymentMethod] = useState<"CASH" | "TRANSFER">("CASH");
   const [amountReceived, setAmountReceived] = useState<string>("");
   const [loading, setLoading] = useState(false);
@@ -78,8 +114,20 @@ export default function PosPage() {
 
   useEffect(() => {
     if (!businessId) return;
+
     fetchApi(`/businesses/${businessId}/products/`)
       .then((data) => setProducts(data || []))
+      .catch(console.error);
+
+    fetchApi(`/businesses/${businessId}`)
+      .then((biz) => {
+        if (!biz) return;
+        setTaxConfig({
+          tax_enabled: Boolean(biz.tax_enabled),
+          tax_name: biz.tax_name || "PB1",
+          tax_rate: Number(biz.tax_rate) || 0,
+        });
+      })
       .catch(console.error);
   }, [businessId]);
 
@@ -105,24 +153,27 @@ export default function PosPage() {
 
     const addQty = Math.min(quantity, remainingStock);
     const optionIds = selectedOptions.map((o) => o.id);
-    const cartKey = buildCartKey(product.id, optionIds, note);
+    const cleanedNote = note.trim();
+    const signature = buildMatchSignature(product.id, optionIds, cleanedNote);
     const basePrice = Number(product.selling_price) || 0;
     const optionsDelta = selectedOptions.reduce((sum, o) => sum + o.priceDelta, 0);
     const unitPrice = basePrice + optionsDelta;
 
     setCart((prev) => {
-      const existing = prev.find((item) => item.cartKey === cartKey);
+      const existing = prev.find((item) => item.matchSignature === signature);
       if (existing) {
         return prev.map((item) =>
-          item.cartKey === cartKey
+          item.cartKey === existing.cartKey
             ? { ...item, quantity: item.quantity + addQty }
             : item
         );
       }
+      const uniqueKey = `${product.id}-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
       return [
         ...prev,
         {
-          cartKey,
+          cartKey: uniqueKey,
+          matchSignature: signature,
           productId: product.id,
           name: product.name,
           sku: product.sku,
@@ -131,7 +182,7 @@ export default function PosPage() {
           stock: product.stock,
           quantity: addQty,
           selectedOptions,
-          note: note.trim(),
+          note: cleanedNote,
         },
       ];
     });
@@ -163,8 +214,12 @@ export default function PosPage() {
       } else {
         commitCartLine(product, 1, [], "");
       }
-    } catch {
-      commitCartLine(product, 1, [], "");
+    } catch (err: unknown) {
+      alert(
+        err instanceof Error
+          ? `Gagal memuat varian produk: ${err.message}`
+          : "Gagal memuat varian produk. Pastikan server backend sudah dijalankan ulang."
+      );
     } finally {
       setLoadingOptionProductId(null);
     }
@@ -187,33 +242,57 @@ export default function PosPage() {
     );
   };
 
-  const totalAmount = cart.reduce(
+  const updateItemNote = (cartKey: string, nextNote: string) => {
+    const trimmedMax = nextNote.slice(0, 255);
+    setCart((prev) =>
+      prev.map((item) => {
+        if (item.cartKey !== cartKey) return item;
+        const optionIds = item.selectedOptions.map((o) => o.id);
+        return {
+          ...item,
+          note: trimmedMax,
+          matchSignature: buildMatchSignature(item.productId, optionIds, trimmedMax),
+        };
+      })
+    );
+  };
+
+  const subtotalAmount = cart.reduce(
     (sum, item) => sum + item.unitPrice * item.quantity,
     0
   );
+  const taxRateNum = Number(taxConfig.tax_rate) || 0;
+  const taxAmount = taxConfig.tax_enabled
+    ? calculateTaxHalfUp(subtotalAmount, taxRateNum)
+    : 0;
+  const grandTotal = subtotalAmount + taxAmount;
+
   const totalItems = cart.reduce((sum, item) => sum + item.quantity, 0);
   const receivedNum = Number(amountReceived) || 0;
-  const changeAmount = paymentMethod === "CASH" ? Math.max(0, receivedNum - totalAmount) : 0;
+  const changeAmount = paymentMethod === "CASH" ? Math.max(0, receivedNum - grandTotal) : 0;
 
   const handleCheckout = async () => {
     if (!businessId || cart.length === 0) return;
-    if (paymentMethod === "CASH" && receivedNum < totalAmount) {
-      alert("Nominal uang diterima kurang dari total belanja.");
+    if (paymentMethod === "CASH" && receivedNum < grandTotal) {
+      alert("Nominal uang diterima kurang dari total tagihan.");
       return;
     }
 
     setLoading(true);
     try {
+      const cleanedTable = tableNumber.trim();
       const payload = {
         idempotency_key: generateIdempotencyKey(),
+        order_type: orderType,
+        table_number: cleanedTable || null,
         payment_method: paymentMethod,
-        amount_received: paymentMethod === "CASH" ? receivedNum : totalAmount,
+        amount_received: paymentMethod === "CASH" ? receivedNum : grandTotal,
         discount: 0,
         items: cart.map((item) => ({
           product_id: item.productId,
           quantity: item.quantity,
           option_item_ids: item.selectedOptions.map((o) => o.id),
-          note: item.note || null,
+          note: item.note.trim() || null,
         })),
       };
 
@@ -222,8 +301,19 @@ export default function PosPage() {
         body: JSON.stringify(payload),
       });
 
-      setReceiptSuccess(res.transaction_number || "Transaksi Berhasil");
+      const orderBadge =
+        res.order_type === "DINE_IN"
+          ? res.table_number
+            ? `Dine-in · Meja ${res.table_number}`
+            : "Dine-in"
+          : res.order_type === "TAKEAWAY"
+          ? "Takeaway"
+          : "Delivery";
+
+      setReceiptSuccess(`${res.transaction_number || "Transaksi Berhasil"} (${orderBadge})`);
       setCart([]);
+      setEditingNoteKey(null);
+      setTableNumber("");
       setAmountReceived("");
       setMobileCartOpen(false);
 
@@ -249,66 +339,135 @@ export default function PosPage() {
           </span>
         </div>
 
+        {/* Tipe Order & Nomor Meja */}
+        <div className="mt-3 space-y-2 border-b border-[#1C2522]/10 pb-3">
+          <div className="grid grid-cols-3 gap-1.5">
+            {ORDER_TYPE_OPTIONS.map(({ value, label, Icon }) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => setOrderType(value)}
+                className={`flex items-center justify-center gap-1 rounded-xl py-2 text-[11px] font-bold transition ${
+                  orderType === value
+                    ? "bg-[#28665A] text-white shadow-2xs"
+                    : "border border-[#1C2522]/10 bg-white/70 text-[#5C6B66] hover:bg-white"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {label}
+              </button>
+            ))}
+          </div>
+          <input
+            type="text"
+            maxLength={32}
+            value={tableNumber}
+            onChange={(e) => setTableNumber(e.target.value)}
+            placeholder={
+              orderType === "DINE_IN"
+                ? "Nomor meja (opsional, misal: A-04)"
+                : "No. antrean / nama pemesan (opsional)"
+            }
+            className="w-full rounded-xl border border-[#1C2522]/10 bg-white/90 px-3 py-1.5 text-xs text-[#1C2522] placeholder-[#5C6B66] focus:border-[#28665A] focus:outline-none"
+          />
+        </div>
+
         {/* Cart List */}
-        <div className="my-3 max-h-[42vh] space-y-2.5 overflow-y-auto pr-1 lg:max-h-[46vh]">
+        <div className="my-3 max-h-[34vh] space-y-2.5 overflow-y-auto pr-1 lg:max-h-[38vh]">
           {cart.length === 0 ? (
-            <div className="py-10 text-center text-xs text-[#5C6B66]">
+            <div className="py-8 text-center text-xs text-[#5C6B66]">
               Belum ada produk dipilih. Ketuk produk di katalog untuk menambah.
             </div>
           ) : (
             cart.map((item) => {
               const totalUsedForProduct = getProductQtyInCart(item.productId);
+              const isEditingNote = editingNoteKey === item.cartKey;
               return (
                 <div
                   key={item.cartKey}
-                  className="flex items-start justify-between rounded-xl border border-[#1C2522]/5 bg-white/80 p-2.5"
+                  className="space-y-2 rounded-xl border border-[#1C2522]/5 bg-white/80 p-2.5"
                 >
-                  <div className="min-w-0 flex-1 pr-2">
-                    <p className="truncate text-xs font-bold text-[#1C2522]">{item.name}</p>
-                    {item.selectedOptions.length > 0 && (
-                      <p className="mt-0.5 text-[11px] leading-snug text-[#28665A]">
-                        {item.selectedOptions
-                          .map((o) =>
-                            o.priceDelta > 0
-                              ? `${o.name} (+Rp${o.priceDelta.toLocaleString("id-ID")})`
-                              : o.name
-                          )
-                          .join(", ")}
-                      </p>
-                    )}
-                    {item.note && (
-                      <p className="mt-0.5 truncate text-[10px] italic text-[#5C6B66]">
-                        Catatan: {item.note}
-                      </p>
-                    )}
-                    <p className="tabular-money mt-1 text-[11px] font-semibold text-[#5C6B66]">
-                      Rp{item.unitPrice.toLocaleString("id-ID")} × {item.quantity}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 pt-0.5">
-                    <button
-                      type="button"
-                      onClick={() => updateQty(item.cartKey, -1)}
-                      className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#1C2522]/10 bg-white text-[#1C2522] hover:bg-stone-100"
-                    >
-                      {item.quantity === 1 ? (
-                        <Trash2 className="h-3.5 w-3.5 text-red-600" />
-                      ) : (
-                        <Minus className="h-3.5 w-3.5" />
+                  <div className="flex items-start justify-between">
+                    <div className="min-w-0 flex-1 pr-2">
+                      <p className="truncate text-xs font-bold text-[#1C2522]">{item.name}</p>
+                      {item.selectedOptions.length > 0 && (
+                        <p className="mt-0.5 text-[11px] leading-snug text-[#28665A]">
+                          {item.selectedOptions
+                            .map((o) =>
+                              o.priceDelta > 0
+                                ? `${o.name} (+Rp${o.priceDelta.toLocaleString("id-ID")})`
+                                : o.name
+                            )
+                            .join(", ")}
+                        </p>
                       )}
-                    </button>
-                    <span className="tabular-money w-6 text-center text-xs font-bold">
-                      {item.quantity}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => updateQty(item.cartKey, 1)}
-                      disabled={totalUsedForProduct >= item.stock}
-                      className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#28665A] text-white disabled:opacity-40"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
+                      {item.note && !isEditingNote && (
+                        <p className="mt-0.5 truncate text-[10px] italic text-[#5C6B66]">
+                          Catatan: {item.note}
+                        </p>
+                      )}
+                      <div className="mt-1 flex items-center gap-2">
+                        <span className="tabular-money text-[11px] font-semibold text-[#5C6B66]">
+                          Rp{item.unitPrice.toLocaleString("id-ID")} × {item.quantity}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingNoteKey(isEditingNote ? null : item.cartKey)
+                          }
+                          className="inline-flex items-center gap-1 rounded-md bg-[#28665A]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#28665A] hover:bg-[#28665A]/20"
+                        >
+                          <MessageSquare className="h-2.5 w-2.5" />
+                          {item.note ? "Ubah catatan" : "+ Catatan"}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      <button
+                        type="button"
+                        onClick={() => updateQty(item.cartKey, -1)}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-[#1C2522]/10 bg-white text-[#1C2522] hover:bg-stone-100"
+                      >
+                        {item.quantity === 1 ? (
+                          <Trash2 className="h-3.5 w-3.5 text-red-600" />
+                        ) : (
+                          <Minus className="h-3.5 w-3.5" />
+                        )}
+                      </button>
+                      <span className="tabular-money w-6 text-center text-xs font-bold">
+                        {item.quantity}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => updateQty(item.cartKey, 1)}
+                        disabled={totalUsedForProduct >= item.stock}
+                        className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#28665A] text-white disabled:opacity-40"
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   </div>
+
+                  {isEditingNote && (
+                    <div className="flex items-center gap-1.5 pt-0.5">
+                      <input
+                        type="text"
+                        maxLength={255}
+                        autoFocus
+                        value={item.note}
+                        onChange={(e) => updateItemNote(item.cartKey, e.target.value)}
+                        placeholder="Catatan dapur (misal: less sugar, es sedikit)..."
+                        className="flex-1 rounded-lg border border-[#28665A]/30 bg-white px-2.5 py-1 text-[11px] text-[#1C2522] placeholder-[#5C6B66] focus:border-[#28665A] focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setEditingNoteKey(null)}
+                        className="rounded-lg bg-[#28665A] px-2.5 py-1 text-[10px] font-bold text-white"
+                      >
+                        OK
+                      </button>
+                    </div>
+                  )}
                 </div>
               );
             })
@@ -318,11 +477,31 @@ export default function PosPage() {
 
       {/* Checkout Controls */}
       <div className="space-y-3 border-t border-[#1C2522]/10 pt-3">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-medium text-[#5C6B66]">Total Tagihan</span>
-          <span className="tabular-money text-xl font-extrabold text-[#1C2522]">
-            Rp{totalAmount.toLocaleString("id-ID")}
-          </span>
+        <div className="space-y-1">
+          {taxConfig.tax_enabled && (
+            <>
+              <div className="flex items-center justify-between text-xs text-[#5C6B66]">
+                <span>Subtotal</span>
+                <span className="tabular-money font-semibold text-[#1C2522]">
+                  Rp{subtotalAmount.toLocaleString("id-ID")}
+                </span>
+              </div>
+              <div className="flex items-center justify-between text-xs text-[#5C6B66]">
+                <span>
+                  {taxConfig.tax_name} ({taxRateNum}%)
+                </span>
+                <span className="tabular-money font-semibold text-[#1C2522]">
+                  Rp{taxAmount.toLocaleString("id-ID")}
+                </span>
+              </div>
+            </>
+          )}
+          <div className="flex items-center justify-between pt-0.5">
+            <span className="text-xs font-medium text-[#5C6B66]">Total Tagihan</span>
+            <span className="tabular-money text-xl font-extrabold text-[#1C2522]">
+              Rp{grandTotal.toLocaleString("id-ID")}
+            </span>
+          </div>
         </div>
 
         {/* Metode Pembayaran */}
@@ -364,7 +543,7 @@ export default function PosPage() {
               className="tabular-money w-full rounded-xl border border-[#1C2522]/15 bg-white px-3.5 py-2.5 text-sm font-semibold focus:border-[#28665A] focus:outline-none focus:ring-2 focus:ring-[#28665A]/20"
             />
             <div className="flex gap-1.5">
-              {[totalAmount, 20000, 50000, 100000].map((preset, i) => (
+              {[grandTotal, 20000, 50000, 100000].map((preset, i) => (
                 <button
                   key={i}
                   type="button"
@@ -501,7 +680,7 @@ export default function PosPage() {
               <span className="text-xs font-bold">{totalItems} Produk di Keranjang</span>
             </div>
             <span className="tabular-money text-sm font-extrabold">
-              Rp{totalAmount.toLocaleString("id-ID")} →
+              Rp{grandTotal.toLocaleString("id-ID")} →
             </span>
           </button>
         </div>

@@ -1,169 +1,127 @@
-# SmartPOS MVP
+# SmartPOS
 
-Aplikasi point-of-sale (POS) berbasis web untuk UMKM: katalog produk, keranjang,
-checkout, riwayat transaksi, stok, pengeluaran, dan ringkasan keuangan.
+Aplikasi point-of-sale (POS) berbasis web untuk UMKM dan usaha F&B: katalog produk dengan varian/modifier, layar kasir, tipe order, pajak restoran (PB1) opsional, riwayat struk, stok, shift kasir, pengeluaran, dan ringkasan keuangan.
 
-Status: **MVP untuk demo dan pilot terbatas**, bukan sistem akuntansi lengkap.
-Baca [batas kemampuan MVP](#batas-kemampuan-mvp) sebelum memakai data toko nyata
-atau membuat klaim promosi.
+> **Status:** MVP siap untuk demo dan pilot operasional terbatas, bukan sistem akuntansi penuh. Lihat bagian [Batas Kemampuan MVP](#batas-kemampuan-mvp) sebelum digunakan pada operasional skala besar.
 
-## Fitur yang sudah ada
+---
 
-- Registrasi akun owner + bisnis, login JWT, profil, ganti kata sandi, foto profil.
-- Produk: tambah, cari, daftar, harga modal/jual, stok, batas stok menipis.
-- Stok: mutasi `STOCK_IN`, `STOCK_OUT`, `ADJUSTMENT`, dan mutasi otomatis `SALE`.
-- POS: cari nama/SKU, filter stok, tambah/kurangi/hapus item, diskon, total,
-  pembayaran tunai/transfer, uang diterima, kembalian, struk ringkas.
-- Checkout: validasi stok di backend, penguncian baris produk, dan
-  `idempotency_key` agar request ulang tidak membuat transaksi ganda. Frontend
-  membuat key unik per percobaan checkout; kirim ulang key yang sama hanya untuk
-  retry request yang sama.
-- Riwayat transaksi dan detail struk yang bisa dibuka kembali.
-- Pengeluaran: kategori, nominal, tanggal, deskripsi.
-- Dashboard: omzet, jumlah transaksi, HPP, laba kotor, pengeluaran, estimasi
-  hasil operasional, dan 5 produk terlaris. Bisa difilter dengan rentang tanggal
-  (Dari/Sampai) atau seluruh data.
-- Shift & cash reconciliation: buka/tutup shift, uang awal, hitung kas akhir,
-  selisih kas (actual vs expected). Kasir wajib membuka shift sebelum checkout;
-  owner/manajer dapat bertransaksi tanpa shift.
-- Audit trail: riwayat perubahan harga, stok, pengeluaran, dan akun.
-- Cancel/Return endpoint: status `CANCELLED`, kembalikan stok, catat log audit.
-- Analisis AI opsional (butuh `AI_API_KEY`) dengan otorisasi per bisnis.
+## Fitur Utama
 
-## Batas kemampuan MVP
+### Operasional Kasir & F&B
+- **Produk, Varian & Modifier:** Kelola harga modal/jual, stok, batas stok menipis, grup varian wajib (mis. ukuran/suhu), serta modifier/topping berbayar (`/products/{id}/options`).
+- **Layar Kasir (POS):** Pencarian nama/SKU, modal pemilih varian & modifier, catatan dapur per item di keranjang, diskon, hitung kembalian tunai, dan metode pembayaran tunai/transfer.
+- **Tipe Order & Nomor Meja:** Dukungan `DINE_IN`, `TAKEAWAY`, dan `DELIVERY` beserta nomor meja atau nomor antrean.
+- **Pajak Restoran / PB1 Opsional:** Dapat diaktifkan per bisnis oleh Owner (`tax_enabled`, `tax_name`, `tax_rate`), dihitung otomatis setelah diskon (`ROUND_HALF_UP`), dan disimpan sebagai snapshot pada struk.
+- **Checkout Aman & Idempoten:** Validasi stok di server dengan penguncian baris produk (`FOR UPDATE`), snapshot harga varian/pajak, serta `idempotency_key` untuk mencegah transaksi ganda akibat koneksi ulang.
 
-| Area | Kondisi saat ini |
+### Inventori & Riwayat Transaksi
+- **Mutasi Stok Terlacak:** Pencatatan `STOCK_IN`, `STOCK_OUT`, `ADJUSTMENT`, pengurangan otomatis `SALE`, serta pengembalian stok saat pembatalan/retur.
+- **Riwayat & Detail Struk:** Filter transaksi berdasarkan tanggal, metode bayar, dan status; menampilkan tipe order, nomor meja, varian terpilih, catatan item, subtotal, diskon, dan pajak.
+- **Pembatalan & Retur Penuh:** Mengubah status transaksi menjadi `CANCELLED`, mengembalikan stok produk, dan mencatat pelaku serta alasan di audit log.
+
+### Keuangan, Shift & Kontrol Akses
+- **Dashboard Keuangan:** Ringkasan omzet bersih (terpisah dari titipan pajak), penjualan kotor, total pajak, HPP, laba kotor, pengeluaran, estimasi hasil operasional, dan 5 produk terlaris dengan filter rentang tanggal.
+- **Shift & Rekonsiliasi Kas:** Buka/tutup shift kasir, kas awal, perkiraan kas sistem, kas aktual, dan selisih kas. Kasir wajib membuka shift sebelum transaksi; Owner/Manager dapat bertransaksi tanpa shift.
+- **Manajemen Tim & Audit Trail:** Pembagian peran `OWNER`, `MANAGER`, dan `CASHIER` per bisnis, serta riwayat perubahan harga, stok, transaksi, shift, pengeluaran, dan akun.
+- **Analisis AI Opsional:** Ringkasan performa bisnis berbasis LLM (memerlukan `AI_API_KEY`) dengan isolasi otorisasi per bisnis.
+
+---
+
+## Batas Kemampuan MVP
+
+| Area | Kondisi Saat Ini |
 | --- | --- |
-| Pembayaran | Tunai dicatat sebagai pembayaran diterima. Transfer hanya dicatat **metodenya**; tidak ada verifikasi bank/QRIS, tidak ada status MENUNGGU/GAGAL. Semua checkout tersimpan `COMPLETED`. |
-| Laporan | Dashboard, daftar transaksi, dan daftar pengeluaran punya filter rentang tanggal (batas hari mengikuti `APP_TIMEZONE`). Belum ada preset hari/minggu/bulan, ekspor CSV/Excel, atau perbandingan periode. |
-| Istilah keuangan | "Hasil operasional" = laba kotor dikurangi pengeluaran tercatat. Bukan laba bersih akuntansi; belum termasuk pajak, penyusutan, dan biaya lain. |
-| Peran & akses | Peran OWNER/MANAGER/CASHIER lewat `business_members`, undang/nonaktifkan anggota, dan pembatasan modul di backend serta navigasi frontend. Tab profil toko hanya untuk owner. |
-| Shift & kas | Buka/tutup shift, kas awal, perkiraan kas, kas aktual, dan selisih. Kasir wajib membuka shift sebelum checkout; owner/manajer dapat melewatinya. Belum terhubung ke laci uang/mesin kasir fisik. |
-| Batal/retur | Batal/retur **penuh** dengan alasan, pengembalian stok, pelaku, dan audit. Belum ada retur sebagian atau refund terintegrasi bank/QRIS. |
-| Stok masuk | Belum ada pencatatan pemasok/purchase order. Barang masuk memakai penyesuaian stok manual. |
-| Audit | Nilai sebelum/sesudah dicatat untuk produk, stok, pengeluaran, penjualan, dan shift; tersedia halaman audit dengan filter. |
-| Migrasi DB | Tabel dibuat otomatis saat startup (`Base.metadata.create_all`). Alembic belum dipakai. |
-| Backup | Script `scripts/backup_db.sh` (pg_dump + retensi) tersedia. Penjadwalan cron dan uji pemulihan masih tanggung jawab operator. |
-| Perangkat | Belum diuji untuk printer struk, barcode scanner, atau mode offline. |
-| Keamanan sesi | Token disimpan di `localStorage` (risiko XSS). Cookie HttpOnly + CSRF belum diterapkan. |
-| Pemulihan password | Reset lewat email belum tersedia; UI hanya menjelaskan bahwa pengguna dapat mengganti sandi setelah login. |
-| AI | Opsional, bukan laporan akuntansi resmi, dan tidak boleh dijadikan dasar keputusan tanpa verifikasi. |
-| Multi-cabang | Belum didukung. |
+| **Pembayaran** | Tunai dicatat langsung; transfer/QRIS dicatat sebagai metode bayar tanpa verifikasi mutasi bank/payment gateway otomatis. |
+| **Laporan** | Mendukung filter rentang tanggal sesuai `APP_TIMEZONE`. Belum tersedia ekspor CSV/Excel atau perbandingan antarperiode. |
+| **Pajak & Keuangan** | Titipan pajak PB1 dipisahkan dari omzet bersih dan laba kotor, namun bukan pelaporan pajak resmi dan belum mencakup penyusutan aset. |
+| **Peran & Akses** | Akses berbasis peran `OWNER`, `MANAGER`, `CASHIER` via `business_members`. Pengaturan profil toko dan pajak hanya dapat diubah oleh `OWNER`. |
+| **Shift & Kas** | Pencatatan kas awal, kas akhir, dan selisih kas tersedia, tetapi belum terhubung ke laci uang atau printer termal fisik. |
+| **Batal / Retur** | Mendukung pembatalan/retur penuh beserta pemulihan stok dan audit log; retur sebagian belum didukung. |
+| **Stok Masuk** | Penambahan stok dilakukan lewat penyesuaian stok manual; modul pemasok dan *purchase order* belum tersedia. |
+| **Migrasi Database** | Skema database dikelola terversi menggunakan **Alembic** (`backend/alembic/`). |
+| **Backup** | Tersedia script `scripts/backup_db.sh` (`pg_dump` dengan retensi). Penjadwalan cron dan uji pemulihan menjadi tanggung jawab operator. |
+| **Keamanan Sesi** | Token JWT disimpan di `localStorage` dan ganti sandi dilakukan setelah login (belum ada reset sandi via email). |
+| **Skala Outlet** | Dirancang untuk operasional satu outlet per entitas bisnis (multi-cabang terpusat belum didukung). |
 
-## Tech stack
+---
 
-- Frontend: Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4.
-- Backend: FastAPI, SQLAlchemy 2, Pydantic 2, PostgreSQL.
-- Auth: JWT (python-jose) + bcrypt (passlib).
-- AI: penyedia chat-completions yang kompatibel OpenAI (opsional).
+## Tech Stack
 
-## Struktur repository
+- **Frontend:** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4.
+- **Backend:** FastAPI, SQLAlchemy 2, Alembic, Pydantic 2, PostgreSQL.
+- **Autentikasi:** JWT (`python-jose`) dan hashing password `bcrypt` (`passlib`).
+- **AI (Opsional):** Endpoint chat-completions yang kompatibel dengan OpenAI API.
+
+---
+
+## Struktur Repository
 
 ```text
-backend/            API FastAPI
-  app/              modul auth, businesses, products, sales, expenses, reports, ai
-  scripts/          seed data demo
-  tests/            test backend (pytest)
-frontend/           aplikasi Next.js
-  src/app/          halaman landing, auth, dashboard, POS, transaksi, dll.
-  src/lib/          klien API dan util
-docs/               PRD, roadmap, script demo
-scripts/demo.sh     seed + jalankan backend & frontend
+backend/
+  alembic/          Migrasi skema database terversi
+  app/              Modul auth, businesses, products, sales, expenses, reports, shifts, audit, ai
+  scripts/          Script seed data demo (seed_demo.py)
+  tests/            Suite pengujian otomatis backend (pytest)
+frontend/
+  src/app/          Halaman publik, autentikasi, dashboard, kasir POS, produk, transaksi, shift, pengaturan
+  src/components/   Komponen UI dan modal varian/modifier
+  src/lib/          Klien API, manajemen sesi, dan utilitas format
+docs/               PRD, roadmap, panduan demo, dan dokumentasi AI
+scripts/            Script operasional (demo.sh, backup_db.sh)
 ```
 
-## Setup dari clone sampai aplikasi berjalan
+---
+
+## Setup & Menjalankan Aplikasi
 
 ### 1. Prasyarat
-
 - Python 3.12+
 - Node.js 20+ dan npm
-- PostgreSQL 14+ yang berjalan di lokal
+- PostgreSQL 14+
 
-### 2. Siapkan database
-
+### 2. Buat Database
 ```bash
 sudo -u postgres psql -c "CREATE DATABASE smartpos_db;"
 ```
 
-Jika nama pengguna/password PostgreSQL berbeda, sesuaikan `DATABASE_URL` nanti.
-
-### 3. Backend
-
+### 3. Jalankan Backend
 ```bash
 python3 -m venv venv
 source venv/bin/activate
 pip install -r backend/requirements.txt
 
 cp backend/.env.example backend/.env
-```
+# Isi DATABASE_URL dan SECRET_KEY (minimal 32 karakter) di backend/.env
 
-Edit `backend/.env`:
-
-- `DATABASE_URL`: contoh `postgresql://postgres:postgres@localhost:5432/smartpos_db`
-- `SECRET_KEY`: minimal 32 karakter. Buat nilai acak:
-  ```bash
-  python -c "import secrets; print(secrets.token_urlsafe(48))"
-  ```
-
-Jalankan:
-
-```bash
 cd backend
+../venv/bin/alembic upgrade head
 ../venv/bin/uvicorn app.main:app --reload --port 8000
 ```
 
-Cek:
-
-```bash
-curl http://localhost:8000/
-# {"message":"Welcome to SmartPOS MVP API","status":"active"}
-```
-
-Tabel database dibuat otomatis saat startup (`Base.metadata.create_all`). Ini cukup untuk demo,
-tetapi belum menggantikan migrasi database yang terkelola atau menggunakan Alembic. Jika ingin
-menggunakan Alembic, jalankan `alembic upgrade head` setelah memperbarui env.py dan script.py.mako.
-
-### 4. Frontend
-
-Di terminal lain, dari root repository:
-
+### 4. Jalankan Frontend
+Buka terminal baru dari root repository:
 ```bash
 cd frontend
 npm install
 cp .env.example .env.local
 npm run dev
 ```
+Akses aplikasi di `http://localhost:3000`.
 
-Buka `http://localhost:3000`. Jika backend tidak di `localhost:8000`, ubah
-`NEXT_PUBLIC_API_URL` di `frontend/.env.local`.
-
-### 5. Akun pertama
-
-1. Buka `http://localhost:3000/auth/register` atau tombol **Daftar Akun Baru**.
-2. Isi nama, email, nama usaha, dan kata sandi.
-3. Setelah masuk, tambahkan produk di menu **Produk**, lalu buka **Kasir**.
-
-## Data demo dan script demo
-
-Cara tercepat:
-
+### 5. Mode Demo Cepat
 ```bash
 ./scripts/demo.sh
 ```
+Akun demo bawaan:
+- **Email:** `owner@demo.smartpos.id`
+- **Password:** `DemoSmartPOS123!`
 
-Script membuat ulang data demo, lalu menjalankan backend dan frontend. Akun demo:
+Panduan alur demo lengkap tersedia di [docs/DEMO.md](docs/DEMO.md).
 
-- Email: `owner@demo.smartpos.id`
-- Password: `DemoSmartPOS123!`
+---
 
-Alur demo lengkap, angka yang diharapkan, dan hal yang tidak boleh diklaim ada di
-[docs/DEMO.md](docs/DEMO.md). Untuk hanya mengisi data demo:
-
-```bash
-./venv/bin/python backend/scripts/seed_demo.py --reset
-```
-
-## Test
+## Pengujian Otomatis
 
 ```bash
 pip install -r backend/requirements-dev.txt
@@ -171,106 +129,80 @@ cd backend
 ../venv/bin/python -m pytest -q
 ```
 
-Test akan otomatis membuat database `smartpos_db_test` (nama diturunkan dari
-`DATABASE_URL`). Test mencakup:
+Suite test otomatis membuat database pengujian terpisah (`smartpos_db_test`) dan memverifikasi:
+- Checkout sukses, pengurangan stok atomik, serta pembatalan/retur.
+- Konfigurasi varian/modifier dan validasi jumlah pilihan wajib maupun maksimal.
+- Tipe order (`DINE_IN`, `TAKEAWAY`, `DELIVERY`), nomor meja, dan kalkulasi/snapshot pajak PB1.
+- Idempotensi checkout (`idempotency_key`) dan pencegahan *race condition* pada stok terakhir.
+- Pemisahan omzet bersih vs titipan pajak di laporan dashboard serta filter rentang tanggal.
+- Isolasi data lintas bisnis (multi-tenant), kontrol peran, dan proteksi endpoint AI.
 
-- checkout sukses dan pengurangan stok,
-- stok tidak cukup tanpa mengubah data,
-- produk tidak aktif,
-- checkout ganda dengan `idempotency_key` yang sama,
-- dua checkout bersamaan untuk stok terakhir,
-- diskon melebihi subtotal,
-- keranjang kosong,
-- filter laporan berdasarkan rentang tanggal dan zona waktu bisnis,
-- isolasi data antarbisnis, otorisasi login, dan proteksi endpoint AI.
+---
 
-## Konfigurasi
+## Konfigurasi Environment
 
 | Variabel | Lokasi | Wajib | Keterangan |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | `backend/.env` | Ya | Harus PostgreSQL. |
-| `SECRET_KEY` | `backend/.env` | Ya | Minimal 32 karakter. |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `backend/.env` | Tidak | Default 1440 menit. |
-| `CORS_ORIGINS` | `backend/.env` | Tidak | JSON array, default `["http://localhost:3000"]`. |
-| `APP_TIMEZONE` | `backend/.env` | Tidak | Zona waktu batas tanggal laporan, default `Asia/Jakarta`. |
-| `AI_API_KEY` | `backend/.env` | Tidak | Jika kosong, analisis AI mengembalikan error eksplisit. |
-| `AI_BASE_URL`, `AI_MODEL` | `backend/.env` | Tidak | Endpoint/model penyedia AI. |
-| `NEXT_PUBLIC_API_URL` | `frontend/.env.local` | Tidak | Default `http://localhost:8000/api/v1`. |
+| `DATABASE_URL` | `backend/.env` | Ya | Koneksi PostgreSQL, mis. `postgresql://postgres:postgres@localhost:5432/smartpos_db`. |
+| `SECRET_KEY` | `backend/.env` | Ya | Kunci signing JWT minimal 32 karakter. |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `backend/.env` | Tidak | Masa berlaku token JWT dalam menit (default: `1440`). |
+| `CORS_ORIGINS` | `backend/.env` | Tidak | JSON array origin frontend (default: `["http://localhost:3000"]`). |
+| `APP_TIMEZONE` | `backend/.env` | Tidak | Zona waktu batas harian laporan (default: `Asia/Jakarta`). |
+| `AI_API_KEY` | `backend/.env` | Tidak | API key penyedia LLM untuk fitur analisis AI. |
+| `AI_BASE_URL`, `AI_MODEL` | `backend/.env` | Tidak | URL endpoint dan nama model AI kustom. |
+| `NEXT_PUBLIC_API_URL` | `frontend/.env.local` | Tidak | Base URL backend API (default: `http://localhost:8000/api/v1`). |
 
-Jangan commit file `.env` atau nilai rahasia. Template hanya ada di
-`backend/.env.example` dan `frontend/.env.example`.
+---
 
-## Ringkasan API
+## Ringkasan API (`/api/v1`)
 
-Semua endpoint di bawah prefix `/api/v1`. Endpoint bisnis memerlukan header
-`Authorization: Bearer <token>`.
+Semua endpoint bisnis memerlukan header `Authorization: Bearer <token>`.
 
-| Method | Path | Keterangan |
+| Method | Endpoint | Keterangan |
 | --- | --- | --- |
-| POST | `/auth/register`, `/auth/login` | Daftar / masuk. |
-| GET/PATCH | `/auth/me`, `/auth/password` | Profil dan ganti sandi. |
-| GET/PATCH | `/businesses/{id}` | Informasi bisnis. |
-| GET/POST | `/businesses/{id}/products` | Daftar / tambah produk. |
-| PATCH/DELETE | `/businesses/{id}/products/{product_id}` | Ubah / nonaktifkan produk. |
-| POST | `/businesses/{id}/products/{product_id}/adjust` | Penyesuaian stok. |
-| POST | `/businesses/{id}/sales/checkout` | Checkout POS. Kasir wajib punya shift terbuka. |
-| GET | `/businesses/{id}/sales`, `/sales/{sale_id}` | Riwayat dan detail struk; filter tanggal/metode/status. |
-| POST | `/businesses/{id}/sales/{sale_id}/cancel`, `/return` | Batal/retur penuh dengan alasan. |
-| GET/POST | `/businesses/{id}/expenses` | Daftar / tambah pengeluaran; filter `start_date`/`end_date`. |
-| PATCH/DELETE | `/businesses/{id}/expenses/{expense_id}` | Ubah / hapus pengeluaran. |
-| GET/POST | `/businesses/{id}/shifts` | Daftar / buka shift. |
-| GET | `/businesses/{id}/shifts/active` | Shift aktif pengguna. |
-| POST | `/businesses/{id}/shifts/{shift_id}/close` | Tutup shift dan hitung selisih kas. |
-| GET/POST | `/businesses/{id}/members` | Daftar / tambah anggota (owner). |
-| PATCH/DELETE | `/businesses/{id}/members/{member_id}` | Ubah peran/status / nonaktifkan anggota. |
-| GET | `/businesses/{id}/audit` | Audit trail; filter entitas, aksi, limit, offset. |
-| GET | `/businesses/{id}/reports/dashboard` | Ringkasan keuangan; query opsional `start_date` dan `end_date` (`YYYY-MM-DD`). |
-| POST | `/businesses/{id}/ai/analyze` | Analisis AI (butuh otorisasi bisnis). |
+| `POST` | `/auth/register`, `/auth/login` | Registrasi owner + bisnis dan login. |
+| `GET`, `PATCH` | `/auth/me`, `/auth/password` | Kelola profil pengguna dan kata sandi. |
+| `GET`, `PATCH` | `/businesses/{id}` | Detail bisnis dan pengaturan pajak restoran/PB1 (khusus `OWNER`). |
+| `GET`, `POST` | `/businesses/{id}/products` | Daftar dan tambah produk. |
+| `PATCH`, `DELETE` | `/businesses/{id}/products/{product_id}` | Ubah atau nonaktifkan produk. |
+| `GET`, `PUT` | `/businesses/{id}/products/{product_id}/options` | Ambil atau simpan grup varian dan modifier produk. |
+| `POST` | `/businesses/{id}/products/{product_id}/adjust` | Penyesuaian stok manual (`STOCK_IN`, `STOCK_OUT`, `ADJUSTMENT`). |
+| `POST` | `/businesses/{id}/sales/checkout` | Proses transaksi POS (varian, catatan, tipe order, meja, pajak). |
+| `GET` | `/businesses/{id}/sales`, `/sales/{sale_id}` | Riwayat transaksi dan rincian struk. |
+| `POST` | `/businesses/{id}/sales/{sale_id}/cancel`, `/return` | Pembatalan atau retur penuh transaksi. |
+| `GET`, `POST` | `/businesses/{id}/expenses` | Daftar dan catat pengeluaran. |
+| `PATCH`, `DELETE` | `/businesses/{id}/expenses/{expense_id}` | Ubah atau hapus pengeluaran. |
+| `GET`, `POST` | `/businesses/{id}/shifts` | Riwayat dan buka shift kasir. |
+| `GET` | `/businesses/{id}/shifts/active` | Cek shift aktif pengguna saat ini. |
+| `POST` | `/businesses/{id}/shifts/{shift_id}/close` | Tutup shift dan hitung selisih kas. |
+| `GET`, `POST` | `/businesses/{id}/members` | Daftar dan tambah anggota tim (khusus `OWNER`). |
+| `PATCH`, `DELETE` | `/businesses/{id}/members/{member_id}` | Ubah peran/status atau nonaktifkan anggota. |
+| `GET` | `/businesses/{id}/audit` | Riwayat audit perubahan data. |
+| `GET` | `/businesses/{id}/reports/dashboard` | Ringkasan omzet bersih, pajak, HPP, laba kotor, dan produk terlaris. |
+| `POST` | `/businesses/{id}/ai/analyze` | Analisis keuangan berbasis AI. |
 
-## Backup dan pemulihan (otomatis)
+---
 
-Script backup tersedia di `scripts/backup_db.sh` (membaca `backend/.env` atau
-`DATABASE_URL`, menyimpan `pg_dump` custom, dan menghapus backup lebih lama dari
-`RETENTION_DAYS`, default 14 hari). Jalankan manual:
+## Backup & Pemulihan Database
 
+Jalankan backup otomatis dengan retensi (default 14 hari):
 ```bash
 ./scripts/backup_db.sh
 ```
 
-Manual backup (prosedur):
-
-```bash
-pg_dump "postgresql://postgres:postgres@localhost:5432/smartpos_db" \
-  --format=custom --no-owner --clean \
-  --file=backups/smartpos-YYYY-MM-DD.dump
-```
-
-Jadwalkan harian lewat crontab (contoh pukul 02:00):
-
-```bash
-0 2 * * * /path/ke/smartpos/scripts/backup_db.sh
-```
-
-Pemulihan ke database kosong:
-
+Pemulihan manual ke database baru:
 ```bash
 createdb smartpos_restore
 pg_restore --dbname=smartpos_restore --clean --if-exists backups/smartpos-YYYY-MM-DD.dump
 ```
 
-Uji pemulihan secara berkala. Jangan hanya mengandalkan backup yang belum pernah
-dicoba dipulihkan.
+---
 
 ## Roadmap
 
-Prioritas berikutnya ada di [docs/roadmap.md](docs/roadmap.md). Urutan besarnya:
-
-1. Stabilkan demo & pengujian transaksi.
-2. Laporan per periode lanjutan: preset dan validasi perhitungan.
-3. Migrasi database (Alembic), penjadwalan backup, dan monitoring.
-4. Test shift/anggota/audit, frontend, dan end-to-end.
-5. Ekspor laporan, integrasi pembayaran, perangkat keras, multi-cabang, offline.
-
-## Lisensi
-
-Belum ditentukan.
+Rencana pengembangan lanjutan dicatat di [docs/roadmap.md](docs/roadmap.md):
+1. Stabilisasi demo dan pengujian alur operasional end-to-end.
+2. Preset periode laporan (hari/minggu/bulan) dan ekspor CSV/Excel.
+3. Penjadwalan backup otomatis dan monitoring layanan.
+4. Dukungan cetak struk termal, tiket dapur, dan barcode scanner.
+5. Integrasi verifikasi pembayaran non-tunai dan dukungan multi-cabang.
