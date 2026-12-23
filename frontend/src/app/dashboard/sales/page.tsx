@@ -13,7 +13,7 @@ import {
   Search,
   User,
 } from "lucide-react";
-import type { SaleResponse } from "@/types/sales";
+import type { SaleItemResponse, SaleResponse } from "@/types/sales";
 import { fetchApi, getBusinessId } from "@/lib/api";
 import { formatDateTime } from "@/lib/datetime";
 import { isManagerRole, useSessionRole } from "@/lib/session";
@@ -31,6 +31,14 @@ type FilterState = {
   paymentMethod: string;
   status: string;
 };
+
+interface GroupedReceiptProduct {
+  key: string;
+  productName: string;
+  totalQuantity: number;
+  totalSubtotal: number;
+  lines: SaleItemResponse[];
+}
 
 const emptyFilters: FilterState = {
   startDate: "",
@@ -61,6 +69,30 @@ const orderTypeLabels: Record<string, string> = {
   TAKEAWAY: "Takeaway",
   DELIVERY: "Delivery",
 };
+
+function groupSaleItems(items: SaleItemResponse[] | undefined): GroupedReceiptProduct[] {
+  if (!items || items.length === 0) return [];
+  const map = new Map<string, GroupedReceiptProduct>();
+  for (const item of items) {
+    const key = item.product_id ? `PROD_${item.product_id}` : `NAME_${item.product_name}`;
+    const lineSub = Number(item.subtotal) || 0;
+    const existing = map.get(key);
+    if (existing) {
+      existing.totalQuantity += item.quantity;
+      existing.totalSubtotal += lineSub;
+      existing.lines.push(item);
+    } else {
+      map.set(key, {
+        key,
+        productName: item.product_name,
+        totalQuantity: item.quantity,
+        totalSubtotal: lineSub,
+        lines: [item],
+      });
+    }
+  }
+  return Array.from(map.values());
+}
 
 function SalesSkeleton() {
   return (
@@ -146,6 +178,11 @@ export default function SalesHistoryPage() {
       await fetchSalesHistory();
     })();
   }, [fetchSalesHistory]);
+
+  const groupedReceiptItems = useMemo(
+    () => groupSaleItems(selectedSale?.items),
+    [selectedSale]
+  );
 
   const applyFilters = () => {
     if (filters.startDate && filters.endDate && filters.startDate > filters.endDate) {
@@ -475,38 +512,70 @@ export default function SalesHistoryPage() {
                   </Badge>
                 </div>
 
-                <div className="mt-3 max-h-56 space-y-2.5 overflow-y-auto border-y border-slate-200 py-3 dark:border-slate-700">
-                  {selectedSale.items?.map((item) => (
-                    <div key={item.id} className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
-                          {item.product_name}
-                        </p>
-                        {item.selected_options && item.selected_options.length > 0 ? (
-                          <p className="mt-0.5 text-[10px] leading-snug text-indigo-700 dark:text-indigo-300">
-                            {item.selected_options
-                              .map((opt) =>
-                                Number(opt.price_delta_snapshot) > 0
-                                  ? `${opt.option_name_snapshot} (+${formatRupiah(opt.price_delta_snapshot)})`
-                                  : opt.option_name_snapshot
-                              )
-                              .join(", ")}
+                {/* Daftar Item Struk Terkategori per Produk */}
+                <div className="mt-3 max-h-60 space-y-2.5 overflow-y-auto border-y border-slate-200 py-3 dark:border-slate-700">
+                  {groupedReceiptItems.map((group) => {
+                    const hasVariants = group.lines.some(
+                      (l) => l.selected_options && l.selected_options.length > 0
+                    );
+                    const groupNotes = Array.from(
+                      new Set(group.lines.map((l) => l.note).filter(Boolean))
+                    );
+                    const singleLine = group.lines[0];
+
+                    return (
+                      <div key={group.key} className="flex items-start justify-between gap-3">
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                            {group.productName}{" "}
+                            <span className="font-extrabold text-indigo-700 dark:text-indigo-300">
+                              × {group.totalQuantity}
+                            </span>
                           </p>
-                        ) : null}
-                        {item.note ? (
-                          <p className="mt-0.5 text-[10px] italic text-slate-500 dark:text-slate-400">
-                            Catatan: {item.note}
-                          </p>
-                        ) : null}
-                        <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-                          {item.quantity}x @ {formatRupiah(item.unit_selling_price)}
-                        </p>
+
+                          {hasVariants ? (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {group.lines.map((line) => {
+                                const label =
+                                  line.selected_options && line.selected_options.length > 0
+                                    ? line.selected_options
+                                        .map((opt) =>
+                                          Number(opt.price_delta_snapshot) > 0
+                                            ? `${opt.option_name_snapshot} (+${formatRupiah(opt.price_delta_snapshot)})`
+                                            : opt.option_name_snapshot
+                                        )
+                                        .join(" + ")
+                                    : "Original";
+                                return (
+                                  <span
+                                    key={line.id}
+                                    className="inline-flex items-center gap-1 rounded-md border border-indigo-200/80 bg-indigo-50/80 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200"
+                                  >
+                                    <span>{label}</span>
+                                    <span className="font-extrabold">{line.quantity}</span>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          ) : singleLine ? (
+                            <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
+                              {group.totalQuantity}x @ {formatRupiah(singleLine.unit_selling_price)}
+                            </p>
+                          ) : null}
+
+                          {groupNotes.length > 0 ? (
+                            <p className="mt-0.5 text-[10px] italic text-slate-500 dark:text-slate-400">
+                              Catatan: {groupNotes.join("; ")}
+                            </p>
+                          ) : null}
+                        </div>
+
+                        <span className="shrink-0 text-[11px] font-bold text-slate-800 dark:text-slate-100">
+                          {formatRupiah(group.totalSubtotal)}
+                        </span>
                       </div>
-                      <span className="shrink-0 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
-                        {formatRupiah(item.subtotal)}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 <div className="mt-3 space-y-1.5">
@@ -524,12 +593,12 @@ export default function SalesHistoryPage() {
                   </div>
                   <div className="flex justify-between text-slate-500 dark:text-slate-400">
                     <span>Diskon</span>
-                    <span>{formatRupiah(selectedSale.discount)}</span>
+                    <span>{formatRupiah(selectedSale.discount ?? 0)}</span>
                   </div>
                   {Number(selectedSale.tax_amount || 0) > 0 ? (
                     <div className="flex justify-between text-slate-500 dark:text-slate-400">
                       <span>Pajak ({Number(selectedSale.tax_rate_snapshot || 0)}%)</span>
-                      <span>{formatRupiah(selectedSale.tax_amount || 0)}</span>
+                      <span>{formatRupiah(selectedSale.tax_amount ?? 0)}</span>
                     </div>
                   ) : null}
                   <div className="flex justify-between text-sm font-black text-slate-900 dark:text-white">
@@ -538,11 +607,11 @@ export default function SalesHistoryPage() {
                   </div>
                   <div className="flex justify-between text-slate-500 dark:text-slate-400">
                     <span>Diterima</span>
-                    <span>{formatRupiah(selectedSale.amount_received)}</span>
+                    <span>{formatRupiah(selectedSale.amount_received ?? 0)}</span>
                   </div>
                   <div className="flex justify-between text-slate-500 dark:text-slate-400">
                     <span>Kembalian</span>
-                    <span>{formatRupiah(selectedSale.change_amount)}</span>
+                    <span>{formatRupiah(selectedSale.change_amount ?? 0)}</span>
                   </div>
                 </div>
 
