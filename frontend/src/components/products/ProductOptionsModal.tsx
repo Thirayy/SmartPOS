@@ -10,15 +10,6 @@ export interface OptionItemDraft {
   is_active: boolean;
 }
 
-export interface OptionGroupDraft {
-  name: string;
-  is_required: boolean;
-  min_selections: number;
-  max_selections: number;
-  is_active: boolean;
-  items: OptionItemDraft[];
-}
-
 interface ProductOptionsModalProps {
   businessId: number;
   product: { id: number; name: string; selling_price: number | string };
@@ -32,7 +23,7 @@ export function ProductOptionsModal({
   onClose,
   onSaved,
 }: ProductOptionsModalProps) {
-  const [groups, setGroups] = useState<OptionGroupDraft[]>([]);
+  const [items, setItems] = useState<OptionItemDraft[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
@@ -43,28 +34,17 @@ export function ProductOptionsModal({
     fetchApi(`/businesses/${businessId}/products/${product.id}/options/?include_inactive=true`)
       .then((data) => {
         if (cancelled) return;
-        const loaded: OptionGroupDraft[] = (data || []).map(
-          (g: {
-            name: string;
-            is_required: boolean;
-            min_selections: number;
-            max_selections: number;
-            is_active: boolean;
-            items: { name: string; price_delta: number | string; is_active: boolean }[];
-          }) => ({
-            name: g.name,
-            is_required: g.is_required,
-            min_selections: g.min_selections,
-            max_selections: g.max_selections,
-            is_active: g.is_active,
-            items: (g.items || []).map((it) => ({
+        const flattened: OptionItemDraft[] = [];
+        for (const g of data || []) {
+          for (const it of g.items || []) {
+            flattened.push({
               name: it.name,
               price_delta: String(Number(it.price_delta) || 0),
-              is_active: it.is_active,
-            })),
-          })
-        );
-        setGroups(loaded);
+              is_active: it.is_active ?? true,
+            });
+          }
+        }
+        setItems(flattened);
       })
       .catch((err: unknown) => {
         if (!cancelled) {
@@ -80,142 +60,58 @@ export function ProductOptionsModal({
     };
   }, [businessId, product.id]);
 
-  const addPresetGroup = (type: "VARIANT" | "MODIFIER") => {
-    if (type === "VARIANT") {
-      setGroups((prev) => [
-        ...prev,
-        {
-          name: "Ukuran / Suhu",
-          is_required: true,
-          min_selections: 1,
-          max_selections: 1,
-          is_active: true,
-          items: [
-            { name: "Regular", price_delta: "0", is_active: true },
-            { name: "Large", price_delta: "4000", is_active: true },
-          ],
-        },
-      ]);
-    } else {
-      setGroups((prev) => [
-        ...prev,
-        {
-          name: "Tambahan / Topping",
-          is_required: false,
-          min_selections: 0,
-          max_selections: 3,
-          is_active: true,
-          items: [{ name: "Extra Shot", price_delta: "5000", is_active: true }],
-        },
-      ]);
-    }
+  const addOptionItem = () => {
+    setItems((prev) => [...prev, { name: "", price_delta: "0", is_active: true }]);
   };
 
-  const updateGroup = (index: number, patch: Partial<OptionGroupDraft>) => {
-    setGroups((prev) =>
-      prev.map((g, idx) => {
-        if (idx !== index) return g;
-        const next = { ...g, ...patch };
-        if (patch.is_required === true && next.min_selections < 1) {
-          next.min_selections = 1;
-        }
-        if (patch.is_required === false) {
-          next.min_selections = 0;
-        }
-        if (next.max_selections < Math.max(1, next.min_selections)) {
-          next.max_selections = Math.max(1, next.min_selections);
-        }
-        return next;
-      })
+  const updateOptionItem = (index: number, patch: Partial<OptionItemDraft>) => {
+    setItems((prev) =>
+      prev.map((it, idx) => (idx === index ? { ...it, ...patch } : it))
     );
   };
 
-  const removeGroup = (index: number) => {
-    setGroups((prev) => prev.filter((_, idx) => idx !== index));
-  };
-
-  const addOptionItem = (groupIndex: number) => {
-    setGroups((prev) =>
-      prev.map((g, idx) =>
-        idx === groupIndex
-          ? {
-              ...g,
-              items: [...g.items, { name: "", price_delta: "0", is_active: true }],
-            }
-          : g
-      )
-    );
-  };
-
-  const updateOptionItem = (
-    groupIndex: number,
-    itemIndex: number,
-    patch: Partial<OptionItemDraft>
-  ) => {
-    setGroups((prev) =>
-      prev.map((g, idx) =>
-        idx === groupIndex
-          ? {
-              ...g,
-              items: g.items.map((it, iIdx) => (iIdx === itemIndex ? { ...it, ...patch } : it)),
-            }
-          : g
-      )
-    );
-  };
-
-  const removeOptionItem = (groupIndex: number, itemIndex: number) => {
-    setGroups((prev) =>
-      prev.map((g, idx) =>
-        idx === groupIndex
-          ? { ...g, items: g.items.filter((_, iIdx) => iIdx !== itemIndex) }
-          : g
-      )
-    );
+  const removeOptionItem = (index: number) => {
+    setItems((prev) => prev.filter((_, idx) => idx !== index));
   };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setError("");
 
-    for (const g of groups) {
-      if (!g.name.trim()) {
-        setError("Nama grup varian/modifier tidak boleh kosong.");
+    for (const it of items) {
+      if (!it.name.trim()) {
+        setError("Nama varian / add-on tidak boleh kosong.");
         return;
       }
-      if (g.items.length === 0) {
-        setError(`Grup "${g.name}" minimal harus memiliki 1 pilihan.`);
+      const parsedDelta = Number(it.price_delta);
+      if (Number.isNaN(parsedDelta) || parsedDelta < 0) {
+        setError(`Tambahan harga untuk "${it.name}" tidak valid.`);
         return;
-      }
-      for (const it of g.items) {
-        if (!it.name.trim()) {
-          setError(`Nama pilihan pada grup "${g.name}" wajib diisi.`);
-          return;
-        }
-        if (Number(it.price_delta) < 0 || Number.isNaN(Number(it.price_delta))) {
-          setError(`Tambahan harga "${it.name}" tidak valid.`);
-          return;
-        }
       }
     }
 
     setSaving(true);
     try {
       const payload = {
-        groups: groups.map((g, gIdx) => ({
-          name: g.name.trim(),
-          is_required: g.is_required,
-          min_selections: g.is_required ? Math.max(1, g.min_selections) : 0,
-          max_selections: Math.max(1, g.max_selections),
-          sort_order: gIdx,
-          is_active: g.is_active,
-          items: g.items.map((it, iIdx) => ({
-            name: it.name.trim(),
-            price_delta: Number(it.price_delta) || 0,
-            sort_order: iIdx,
-            is_active: it.is_active,
-          })),
-        })),
+        groups:
+          items.length === 0
+            ? []
+            : [
+                {
+                  name: "Varian & Add-on",
+                  is_required: false,
+                  min_selections: 0,
+                  max_selections: Math.max(1, items.length),
+                  sort_order: 0,
+                  is_active: true,
+                  items: items.map((it, idx) => ({
+                    name: it.name.trim(),
+                    price_delta: Number(it.price_delta) || 0,
+                    sort_order: idx,
+                    is_active: it.is_active,
+                  })),
+                },
+              ],
       };
 
       await fetchApi(`/businesses/${businessId}/products/${product.id}/options/`, {
@@ -226,7 +122,7 @@ export function ProductOptionsModal({
       onSaved?.();
       onClose();
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Gagal menyimpan varian produk.");
+      setError(err instanceof Error ? err.message : "Gagal menyimpan varian & add-on.");
     } finally {
       setSaving(false);
     }
@@ -234,7 +130,7 @@ export function ProductOptionsModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs">
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl bg-[#FAF7F0] shadow-2xl">
+      <div className="flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-3xl bg-[#FAF7F0] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[#1C2522]/10 bg-white px-6 py-4">
           <div className="flex items-center gap-2.5">
@@ -242,7 +138,7 @@ export function ProductOptionsModal({
               <SlidersHorizontal className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-[#1C2522]">Varian & Modifier Menu</h2>
+              <h2 className="text-base font-bold text-[#1C2522]">Varian & Add-on Produk</h2>
               <p className="text-xs text-[#5C6B66]">
                 {product.name} · Harga dasar Rp{Number(product.selling_price).toLocaleString("id-ID")}
               </p>
@@ -259,7 +155,11 @@ export function ProductOptionsModal({
         </div>
 
         {/* Body */}
-        <form id="product-options-form" onSubmit={handleSave} className="flex-1 space-y-4 overflow-y-auto p-6">
+        <form
+          id="product-options-form"
+          onSubmit={handleSave}
+          className="flex-1 space-y-4 overflow-y-auto p-6"
+        >
           {error && (
             <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-medium text-red-700">
               <AlertCircle className="h-4 w-4 shrink-0" />
@@ -267,126 +167,61 @@ export function ProductOptionsModal({
             </div>
           )}
 
-          <div className="flex flex-wrap gap-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs text-[#5C6B66]">
+              Isi harga <span className="font-bold text-[#1C2522]">0</span> jika gratis (varian rasa), atau isi nominal tambahan untuk topping berbayar.
+            </p>
             <button
               type="button"
-              onClick={() => addPresetGroup("VARIANT")}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-[#28665A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#205248]"
+              onClick={addOptionItem}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-[#28665A] px-3.5 py-2 text-xs font-bold text-white hover:bg-[#205248]"
             >
               <Plus className="h-3.5 w-3.5" />
-              Tambah Varian (Pilih 1)
-            </button>
-            <button
-              type="button"
-              onClick={() => addPresetGroup("MODIFIER")}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-[#28665A]/30 bg-white px-3.5 py-2 text-xs font-bold text-[#28665A] hover:bg-[#28665A]/5"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              Tambah Topping / Modifier
+              Tambah Pilihan
             </button>
           </div>
 
           {loading ? (
-            <div className="py-12 text-center text-xs text-[#5C6B66]">Memuat konfigurasi opsi...</div>
-          ) : groups.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-[#1C2522]/15 bg-white/60 p-8 text-center">
-              <p className="text-sm font-semibold text-[#1C2522]">Belum ada varian atau modifier</p>
+            <div className="py-12 text-center text-xs text-[#5C6B66]">
+              Memuat daftar varian & add-on...
+            </div>
+          ) : items.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-[#1C2522]/15 bg-white/70 p-8 text-center">
+              <p className="text-sm font-semibold text-[#1C2522]">Belum ada varian / add-on</p>
               <p className="mt-1 text-xs text-[#5C6B66]">
-                Tambahkan grup seperti Ukuran Cup, Level Gula, atau Topping berbayar.
+                Contoh: Coklat (+Rp0), Stroberi (+Rp0), Extra Keju (+Rp3.000).
               </p>
             </div>
           ) : (
-            <div className="space-y-4">
-              {groups.map((group, gIdx) => (
-                <div
-                  key={gIdx}
-                  className="space-y-3 rounded-2xl border border-[#1C2522]/10 bg-white p-4 shadow-2xs"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="space-y-2.5 rounded-2xl border border-[#1C2522]/10 bg-white p-4 shadow-2xs">
+              {items.map((item, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="Nama varian / topping (misal: Coklat)"
+                    value={item.name}
+                    onChange={(e) => updateOptionItem(idx, { name: e.target.value })}
+                    className="flex-1 rounded-xl border border-[#1C2522]/15 bg-[#FAF7F0]/50 px-3 py-2 text-xs font-semibold text-[#1C2522] focus:border-[#28665A] focus:outline-none"
+                  />
+                  <div className="flex items-center rounded-xl border border-[#1C2522]/15 bg-[#FAF7F0]/50 px-2.5 py-2">
+                    <span className="mr-1 text-[11px] font-semibold text-[#5C6B66]">+Rp</span>
                     <input
-                      type="text"
-                      placeholder="Nama grup (misal: Ukuran Cup)"
-                      value={group.name}
-                      onChange={(e) => updateGroup(gIdx, { name: e.target.value })}
-                      className="min-w-[200px] flex-1 rounded-xl border border-[#1C2522]/15 px-3 py-2 text-sm font-bold text-[#1C2522] focus:border-[#28665A] focus:outline-none"
+                      type="number"
+                      min={0}
+                      step={500}
+                      value={item.price_delta}
+                      onChange={(e) => updateOptionItem(idx, { price_delta: e.target.value })}
+                      className="tabular-money w-20 bg-transparent text-right text-xs font-bold text-[#1C2522] focus:outline-none"
                     />
-                    <div className="flex items-center gap-3">
-                      <label className="flex cursor-pointer items-center gap-1.5 text-xs font-semibold text-[#1C2522]">
-                        <input
-                          type="checkbox"
-                          checked={group.is_required}
-                          onChange={(e) => updateGroup(gIdx, { is_required: e.target.checked })}
-                          className="h-4 w-4 accent-[#28665A]"
-                        />
-                        Wajib pilih
-                      </label>
-                      <div className="flex items-center gap-1 text-xs text-[#5C6B66]">
-                        <span>Maks:</span>
-                        <input
-                          type="number"
-                          min={1}
-                          max={20}
-                          value={group.max_selections}
-                          onChange={(e) =>
-                            updateGroup(gIdx, { max_selections: Math.max(1, Number(e.target.value) || 1) })
-                          }
-                          className="w-14 rounded-lg border border-[#1C2522]/15 px-2 py-1 text-center text-xs font-bold text-[#1C2522]"
-                        />
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => removeGroup(gIdx)}
-                        className="rounded-lg p-1.5 text-red-600 hover:bg-red-50"
-                        title="Hapus grup"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </div>
                   </div>
-
-                  {/* Daftar Item Opsi */}
-                  <div className="space-y-2 pl-1">
-                    {group.items.map((item, iIdx) => (
-                      <div key={iIdx} className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          placeholder="Nama pilihan (misal: Large)"
-                          value={item.name}
-                          onChange={(e) => updateOptionItem(gIdx, iIdx, { name: e.target.value })}
-                          className="flex-1 rounded-xl border border-[#1C2522]/15 bg-[#FAF7F0]/50 px-3 py-1.5 text-xs font-medium text-[#1C2522] focus:border-[#28665A] focus:outline-none"
-                        />
-                        <div className="flex items-center rounded-xl border border-[#1C2522]/15 bg-[#FAF7F0]/50 px-2.5 py-1.5">
-                          <span className="mr-1 text-[11px] font-semibold text-[#5C6B66]">+Rp</span>
-                          <input
-                            type="number"
-                            min={0}
-                            step={500}
-                            value={item.price_delta}
-                            onChange={(e) =>
-                              updateOptionItem(gIdx, iIdx, { price_delta: e.target.value })
-                            }
-                            className="tabular-money w-20 bg-transparent text-right text-xs font-bold text-[#1C2522] focus:outline-none"
-                          />
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => removeOptionItem(gIdx, iIdx)}
-                          disabled={group.items.length <= 1}
-                          className="rounded-lg p-1.5 text-[#5C6B66] hover:bg-stone-100 disabled:opacity-30"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => addOptionItem(gIdx)}
-                      className="inline-flex items-center gap-1 pt-1 text-xs font-bold text-[#28665A] hover:underline"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Tambah pilihan
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeOptionItem(idx)}
+                    className="rounded-lg p-2 text-red-600 hover:bg-red-50"
+                    title="Hapus pilihan"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </button>
                 </div>
               ))}
             </div>
@@ -409,7 +244,7 @@ export function ProductOptionsModal({
             disabled={saving || loading}
             className="rounded-xl bg-[#28665A] px-5 py-2.5 text-xs font-bold text-white hover:bg-[#205248] disabled:opacity-50"
           >
-            {saving ? "Menyimpan..." : "Simpan Varian & Modifier"}
+            {saving ? "Menyimpan..." : "Simpan Varian & Add-on"}
           </button>
         </div>
       </div>
