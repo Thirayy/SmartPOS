@@ -10,6 +10,8 @@ Data bisnis lain tidak dihapus.
 from __future__ import annotations
 
 import argparse
+import importlib
+import pkgutil
 import sys
 from datetime import date, timedelta
 from decimal import Decimal
@@ -21,12 +23,26 @@ if str(BACKEND_DIR) not in sys.path:
 
 from passlib.context import CryptContext  # noqa: E402
 
+import app  # noqa: E402
 from app.auth.models import Session, User  # noqa: E402
 from app.businesses.models import Business  # noqa: E402
 from app.core.database import Base, SessionLocal, engine  # noqa: E402
 from app.expenses.models import Expense  # noqa: E402
-from app.products.models import InventoryMovement, Product  # noqa: E402
-from app.sales.models import Sale, SaleItem  # noqa: E402
+from app.products.models import (  # noqa: E402
+    InventoryMovement,
+    Product,
+    ProductOptionGroup,
+    ProductOptionItem,
+)
+from app.sales.models import Sale, SaleItem, SaleItemOption  # noqa: E402
+
+# Muat semua modul models agar seluruh relasi SQLAlchemy terdaftar lengkap
+for _, modname, ispkg in pkgutil.iter_modules(app.__path__):
+    if ispkg:
+        try:
+            importlib.import_module(f"app.{modname}.models")
+        except ModuleNotFoundError:
+            pass
 
 DEMO_EMAIL = "owner@demo.smartpos.id"
 DEMO_PASSWORD = "DemoSmartPOS123!"
@@ -45,6 +61,11 @@ DEMO_PRODUCTS = [
         "selling_price": Decimal("18000.00"),
         "stock": 40,
         "low_stock_threshold": 8,
+        "options": [
+            ("Less Sugar", Decimal("0.00")),
+            ("Extra Espresso", Decimal("4000.00")),
+            ("Oat Milk", Decimal("6000.00")),
+        ],
     },
     {
         "name": "Es Teh Manis",
@@ -53,6 +74,7 @@ DEMO_PRODUCTS = [
         "selling_price": Decimal("8000.00"),
         "stock": 80,
         "low_stock_threshold": 10,
+        "options": [],
     },
     {
         "name": "Roti Bakar Cokelat",
@@ -61,6 +83,12 @@ DEMO_PRODUCTS = [
         "selling_price": Decimal("15000.00"),
         "stock": 25,
         "low_stock_threshold": 5,
+        "options": [
+            ("Cokelat", Decimal("0.00")),
+            ("Keju", Decimal("3000.00")),
+            ("Peach", Decimal("3000.00")),
+            ("Stroberi", Decimal("3000.00")),
+        ],
     },
     {
         "name": "Air Mineral 600 ml",
@@ -69,6 +97,7 @@ DEMO_PRODUCTS = [
         "selling_price": Decimal("5000.00"),
         "stock": 100,
         "low_stock_threshold": 12,
+        "options": [],
     },
     {
         "name": "Keripik Singkong",
@@ -77,6 +106,7 @@ DEMO_PRODUCTS = [
         "selling_price": Decimal("12000.00"),
         "stock": 6,
         "low_stock_threshold": 6,
+        "options": [],
     },
     {
         "name": "Nasi Goreng Spesial",
@@ -85,6 +115,7 @@ DEMO_PRODUCTS = [
         "selling_price": Decimal("22000.00"),
         "stock": 0,
         "low_stock_threshold": 5,
+        "options": [],
     },
 ]
 
@@ -118,12 +149,33 @@ def delete_demo_data(db, owner: User | None) -> None:
             for row in db.query(Sale.id).filter(Sale.business_id.in_(business_ids)).all()
         ]
         if sale_ids:
+            sale_item_ids = [
+                row[0]
+                for row in db.query(SaleItem.id).filter(SaleItem.sale_id.in_(sale_ids)).all()
+            ]
+            if sale_item_ids:
+                db.query(SaleItemOption).filter(
+                    SaleItemOption.sale_item_id.in_(sale_item_ids)
+                ).delete(synchronize_session=False)
             db.query(SaleItem).filter(SaleItem.sale_id.in_(sale_ids)).delete(
                 synchronize_session=False
             )
         db.query(Sale).filter(Sale.business_id.in_(business_ids)).delete(
             synchronize_session=False
         )
+        group_ids = [
+            row[0]
+            for row in db.query(ProductOptionGroup.id)
+            .filter(ProductOptionGroup.business_id.in_(business_ids))
+            .all()
+        ]
+        if group_ids:
+            db.query(ProductOptionItem).filter(
+                ProductOptionItem.group_id.in_(group_ids)
+            ).delete(synchronize_session=False)
+        db.query(ProductOptionGroup).filter(
+            ProductOptionGroup.business_id.in_(business_ids)
+        ).delete(synchronize_session=False)
         db.query(InventoryMovement).filter(
             InventoryMovement.business_id.in_(business_ids)
         ).delete(synchronize_session=False)
@@ -133,6 +185,12 @@ def delete_demo_data(db, owner: User | None) -> None:
         db.query(Expense).filter(Expense.business_id.in_(business_ids)).delete(
             synchronize_session=False
         )
+
+        for table_name in ("shifts", "audit_logs", "business_members"):
+            tbl = Base.metadata.tables.get(table_name)
+            if tbl is not None and "business_id" in tbl.c:
+                db.execute(tbl.delete().where(tbl.c.business_id.in_(business_ids)))
+
         db.query(Business).filter(Business.id.in_(business_ids)).delete(
             synchronize_session=False
         )
@@ -162,9 +220,36 @@ def seed(db) -> Business:
     db.flush()
 
     for item in DEMO_PRODUCTS:
-        product = Product(business_id=business.id, **item)
+        product_data = dict(item)
+        options = product_data.pop("options", [])
+        product = Product(business_id=business.id, **product_data)
         db.add(product)
         db.flush()
+
+        if options:
+            option_group = ProductOptionGroup(
+                business_id=business.id,
+                product_id=product.id,
+                name="Varian & Add-on",
+                is_required=False,
+                min_selections=0,
+                max_selections=max(1, len(options)),
+                sort_order=0,
+                is_active=True,
+            )
+            db.add(option_group)
+            db.flush()
+
+            for idx, (opt_name, price_delta) in enumerate(options):
+                db.add(
+                    ProductOptionItem(
+                        group_id=option_group.id,
+                        name=opt_name,
+                        price_delta=price_delta,
+                        sort_order=idx,
+                        is_active=True,
+                    )
+                )
 
         if product.stock > 0:
             db.add(
@@ -200,7 +285,7 @@ def print_summary(db, business: Business) -> None:
     print(f"  Bisnis   : {business.name} (business_id={business.id})")
     print(f"  Login    : {DEMO_EMAIL}")
     print(f"  Password : {DEMO_PASSWORD}")
-    print("\nStok awal:")
+    print("\nStok & varian awal:")
     products = (
         db.query(Product)
         .filter(Product.business_id == business.id)
@@ -208,9 +293,16 @@ def print_summary(db, business: Business) -> None:
         .all()
     )
     for product in products:
+        option_names = [
+            item.name
+            for group in product.option_groups
+            for item in group.items
+            if item.is_active
+        ]
+        variant_note = f" | Varian: {', '.join(option_names)}" if option_names else ""
         print(
             f"  - {product.name:<24} stok {product.stock:>3} "
-            f"(SKU {product.sku or '-'})"
+            f"(SKU {product.sku or '-'}){variant_note}"
         )
     print("\nLangkah berikutnya:")
     print("  1. Jalankan backend : cd backend && ../venv/bin/uvicorn app.main:app --reload")

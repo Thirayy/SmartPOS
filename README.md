@@ -1,23 +1,24 @@
 # SmartPOS
 
-Aplikasi point-of-sale (POS) berbasis web untuk UMKM dan usaha F&B: katalog produk dengan varian/modifier, layar kasir, tipe order, pajak restoran (PB1) opsional, riwayat struk, stok, shift kasir, pengeluaran, dan ringkasan keuangan.
+Aplikasi point-of-sale (POS) berbasis web untuk UMKM dan usaha F&B: katalog produk dengan varian & add-on, layar kasir 1× pop-up, keranjang terkategori dengan fitur edit, tipe order, pajak restoran (PB1) opsional, riwayat struk, stok, shift kasir, pengeluaran, dan ringkasan keuangan.
 
-> **Status:** MVP siap untuk demo dan pilot operasional terbatas, bukan sistem akuntansi penuh. Lihat bagian [Batas Kemampuan MVP](#batas-kemampuan-mvp) sebelum digunakan pada operasional skala besar.
+> **Status:** MVP siap untuk demo dan pilot operasional terbatas, bukan sistem akuntansi penuh. Baca bagian [Batas Kemampuan MVP](#batas-kemampuan-mvp) sebelum digunakan pada operasional skala besar.
 
 ---
 
 ## Fitur Utama
 
 ### Operasional Kasir & F&B
-- **Produk, Varian & Modifier:** Kelola harga modal/jual, stok, batas stok menipis, grup varian wajib (mis. ukuran/suhu), serta modifier/topping berbayar (`/products/{id}/options`).
-- **Layar Kasir (POS):** Pencarian nama/SKU, modal pemilih varian & modifier, catatan dapur per item di keranjang, diskon, hitung kembalian tunai, dan metode pembayaran tunai/transfer.
+- **Produk, Varian & Add-on:** Kelola harga modal/jual, stok, batas stok menipis, serta daftar pilihan varian rasa dan topping/add-on (`/products/{id}/options`).
+- **Layar Kasir (POS) 1× Pop-up:** Pencarian nama/SKU, pemilih jumlah keseluruhan dan multi-varian dalam satu pop-up (cukup ketuk kartu varian sesuai jumlah pesanan), catatan dapur per item, serta prediksi pecahan uang tunai dinamis di atas total tagihan.
+- **Keranjang Terkategori & Edit Sebelum Checkout:** Item dengan produk yang sama dikelompokkan otomatis disertai indikator jumlah tiap varian dan tombol **Edit** untuk mengubah kombinasi varian, jumlah, atau catatan dapur sebelum pembayaran.
 - **Tipe Order & Nomor Meja:** Dukungan `DINE_IN`, `TAKEAWAY`, dan `DELIVERY` beserta nomor meja atau nomor antrean.
 - **Pajak Restoran / PB1 Opsional:** Dapat diaktifkan per bisnis oleh Owner (`tax_enabled`, `tax_name`, `tax_rate`), dihitung otomatis setelah diskon (`ROUND_HALF_UP`), dan disimpan sebagai snapshot pada struk.
 - **Checkout Aman & Idempoten:** Validasi stok di server dengan penguncian baris produk (`FOR UPDATE`), snapshot harga varian/pajak, serta `idempotency_key` untuk mencegah transaksi ganda akibat koneksi ulang.
 
 ### Inventori & Riwayat Transaksi
 - **Mutasi Stok Terlacak:** Pencatatan `STOCK_IN`, `STOCK_OUT`, `ADJUSTMENT`, pengurangan otomatis `SALE`, serta pengembalian stok saat pembatalan/retur.
-- **Riwayat & Detail Struk:** Filter transaksi berdasarkan tanggal, metode bayar, dan status; menampilkan tipe order, nomor meja, varian terpilih, catatan item, subtotal, diskon, dan pajak.
+- **Riwayat & Detail Struk Terkelompok:** Filter transaksi berdasarkan tanggal, metode bayar, dan status; rincian struk dikelompokkan per produk dengan badge jumlah masing-masing varian, catatan dapur, tipe order, nomor meja, subtotal, diskon, dan pajak.
 - **Pembatalan & Retur Penuh:** Mengubah status transaksi menjadi `CANCELLED`, mengembalikan stok produk, dan mencatat pelaku serta alasan di audit log.
 
 ### Keuangan, Shift & Kontrol Akses
@@ -32,16 +33,17 @@ Aplikasi point-of-sale (POS) berbasis web untuk UMKM dan usaha F&B: katalog prod
 
 | Area | Kondisi Saat Ini |
 | --- | --- |
-| **Pembayaran** | Tunai dicatat langsung; transfer/QRIS dicatat sebagai metode bayar tanpa verifikasi mutasi bank/payment gateway otomatis. |
-| **Laporan** | Mendukung filter rentang tanggal sesuai `APP_TIMEZONE`. Belum tersedia ekspor CSV/Excel atau perbandingan antarperiode. |
+| **Pembayaran** | Tunai dicatat langsung dengan prediksi pecahan dinamis; transfer/QRIS dicatat sebagai metode bayar tanpa verifikasi mutasi bank atau payment gateway otomatis. |
+| **Laporan** | Mendukung filter rentang tanggal sesuai `APP_TIMEZONE`. Preset periode cepat dan ekspor CSV/Excel dijadwalkan pada tahap berikutnya. |
 | **Pajak & Keuangan** | Titipan pajak PB1 dipisahkan dari omzet bersih dan laba kotor, namun bukan pelaporan pajak resmi dan belum mencakup penyusutan aset. |
 | **Peran & Akses** | Akses berbasis peran `OWNER`, `MANAGER`, `CASHIER` via `business_members`. Pengaturan profil toko dan pajak hanya dapat diubah oleh `OWNER`. |
 | **Shift & Kas** | Pencatatan kas awal, kas akhir, dan selisih kas tersedia, tetapi belum terhubung ke laci uang atau printer termal fisik. |
+| **Cetak Struk & Tiket Dapur** | Rincian struk digital terkelompok tersedia setelah checkout dan di menu Transaksi; tampilan cetak struk termal dan tiket dapur dijadwalkan berikutnya. |
 | **Batal / Retur** | Mendukung pembatalan/retur penuh beserta pemulihan stok dan audit log; retur sebagian belum didukung. |
 | **Stok Masuk** | Penambahan stok dilakukan lewat penyesuaian stok manual; modul pemasok dan *purchase order* belum tersedia. |
 | **Migrasi Database** | Skema database dikelola terversi menggunakan **Alembic** (`backend/alembic/`). |
 | **Backup** | Tersedia script `scripts/backup_db.sh` (`pg_dump` dengan retensi). Penjadwalan cron dan uji pemulihan menjadi tanggung jawab operator. |
-| **Keamanan Sesi** | Token JWT disimpan di `localStorage` dan ganti sandi dilakukan setelah login (belum ada reset sandi via email). |
+| **Keamanan Sesi** | Sesi autentikasi menggunakan `HttpOnly` cookie dengan proteksi CSRF (`X-CSRF-Token`) untuk request mutasi; ganti sandi dilakukan setelah login. |
 | **Skala Outlet** | Dirancang untuk operasional satu outlet per entitas bisnis (multi-cabang terpusat belum didukung). |
 
 ---
@@ -50,7 +52,7 @@ Aplikasi point-of-sale (POS) berbasis web untuk UMKM dan usaha F&B: katalog prod
 
 - **Frontend:** Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS 4.
 - **Backend:** FastAPI, SQLAlchemy 2, Alembic, Pydantic 2, PostgreSQL.
-- **Autentikasi:** JWT (`python-jose`) dan hashing password `bcrypt` (`passlib`).
+- **Autentikasi:** `HttpOnly` Cookie Session, CSRF Protection, JWT (`python-jose`), dan hashing password `bcrypt` (`passlib`).
 - **AI (Opsional):** Endpoint chat-completions yang kompatibel dengan OpenAI API.
 
 ---
@@ -65,9 +67,9 @@ backend/
   tests/            Suite pengujian otomatis backend (pytest)
 frontend/
   src/app/          Halaman publik, autentikasi, dashboard, kasir POS, produk, transaksi, shift, pengaturan
-  src/components/   Komponen UI dan modal varian/modifier
-  src/lib/          Klien API, manajemen sesi, dan utilitas format
-docs/               PRD, roadmap, panduan demo, dan dokumentasi AI
+  src/components/   Komponen UI dan modal varian & add-on
+  src/lib/          Klien API, manajemen sesi/CSRF, dan utilitas format
+docs/               PRD, roadmap, panduan demo, wireframe, dan dokumentasi AI
 scripts/            Script operasional (demo.sh, backup_db.sh)
 ```
 
@@ -113,6 +115,7 @@ Akses aplikasi di `http://localhost:3000`.
 ```bash
 ./scripts/demo.sh
 ```
+
 Akun demo bawaan:
 - **Email:** `owner@demo.smartpos.id`
 - **Password:** `DemoSmartPOS123!`
@@ -131,11 +134,11 @@ cd backend
 
 Suite test otomatis membuat database pengujian terpisah (`smartpos_db_test`) dan memverifikasi:
 - Checkout sukses, pengurangan stok atomik, serta pembatalan/retur.
-- Konfigurasi varian/modifier dan validasi jumlah pilihan wajib maupun maksimal.
+- Konfigurasi varian/add-on dan validasi jumlah pilihan.
 - Tipe order (`DINE_IN`, `TAKEAWAY`, `DELIVERY`), nomor meja, dan kalkulasi/snapshot pajak PB1.
 - Idempotensi checkout (`idempotency_key`) dan pencegahan *race condition* pada stok terakhir.
 - Pemisahan omzet bersih vs titipan pajak di laporan dashboard serta filter rentang tanggal.
-- Isolasi data lintas bisnis (multi-tenant), kontrol peran, dan proteksi endpoint AI.
+- Isolasi data lintas bisnis (multi-tenant), kontrol peran, proteksi CSRF/cookie, dan keamanan endpoint AI.
 
 ---
 
@@ -145,7 +148,7 @@ Suite test otomatis membuat database pengujian terpisah (`smartpos_db_test`) dan
 | --- | --- | --- | --- |
 | `DATABASE_URL` | `backend/.env` | Ya | Koneksi PostgreSQL, mis. `postgresql://postgres:postgres@localhost:5432/smartpos_db`. |
 | `SECRET_KEY` | `backend/.env` | Ya | Kunci signing JWT minimal 32 karakter. |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `backend/.env` | Tidak | Masa berlaku token JWT dalam menit (default: `1440`). |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `backend/.env` | Tidak | Masa berlaku sesi dalam menit (default: `1440`). |
 | `CORS_ORIGINS` | `backend/.env` | Tidak | JSON array origin frontend (default: `["http://localhost:3000"]`). |
 | `APP_TIMEZONE` | `backend/.env` | Tidak | Zona waktu batas harian laporan (default: `Asia/Jakarta`). |
 | `AI_API_KEY` | `backend/.env` | Tidak | API key penyedia LLM untuk fitur analisis AI. |
@@ -156,16 +159,16 @@ Suite test otomatis membuat database pengujian terpisah (`smartpos_db_test`) dan
 
 ## Ringkasan API (`/api/v1`)
 
-Semua endpoint bisnis memerlukan header `Authorization: Bearer <token>`.
+Endpoint terautentikasi menggunakan `HttpOnly` cookie session (serta header `X-CSRF-Token` untuk request `POST`, `PUT`, `PATCH`, `DELETE`).
 
 | Method | Endpoint | Keterangan |
 | --- | --- | --- |
-| `POST` | `/auth/register`, `/auth/login` | Registrasi owner + bisnis dan login. |
+| `POST` | `/auth/register`, `/auth/login`, `/auth/logout` | Registrasi owner + bisnis, login, dan keluar sesi. |
 | `GET`, `PATCH` | `/auth/me`, `/auth/password` | Kelola profil pengguna dan kata sandi. |
 | `GET`, `PATCH` | `/businesses/{id}` | Detail bisnis dan pengaturan pajak restoran/PB1 (khusus `OWNER`). |
 | `GET`, `POST` | `/businesses/{id}/products` | Daftar dan tambah produk. |
 | `PATCH`, `DELETE` | `/businesses/{id}/products/{product_id}` | Ubah atau nonaktifkan produk. |
-| `GET`, `PUT` | `/businesses/{id}/products/{product_id}/options` | Ambil atau simpan grup varian dan modifier produk. |
+| `GET`, `PUT` | `/businesses/{id}/products/{product_id}/options` | Ambil atau simpan daftar varian dan add-on produk. |
 | `POST` | `/businesses/{id}/products/{product_id}/adjust` | Penyesuaian stok manual (`STOCK_IN`, `STOCK_OUT`, `ADJUSTMENT`). |
 | `POST` | `/businesses/{id}/sales/checkout` | Proses transaksi POS (varian, catatan, tipe order, meja, pajak). |
 | `GET` | `/businesses/{id}/sales`, `/sales/{sale_id}` | Riwayat transaksi dan rincian struk. |
@@ -201,8 +204,8 @@ pg_restore --dbname=smartpos_restore --clean --if-exists backups/smartpos-YYYY-M
 ## Roadmap
 
 Rencana pengembangan lanjutan dicatat di [docs/roadmap.md](docs/roadmap.md):
-1. Stabilisasi demo dan pengujian alur operasional end-to-end.
+1. Tampilan cetak struk pelanggan dan tiket dapur.
 2. Preset periode laporan (hari/minggu/bulan) dan ekspor CSV/Excel.
 3. Penjadwalan backup otomatis dan monitoring layanan.
-4. Dukungan cetak struk termal, tiket dapur, dan barcode scanner.
+4. Dukungan printer termal fisik dan barcode scanner.
 5. Integrasi verifikasi pembayaran non-tunai dan dukungan multi-cabang.
