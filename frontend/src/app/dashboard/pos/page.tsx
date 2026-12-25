@@ -920,21 +920,21 @@ export default function PosPage() {
         />
       )}
 
-      {/* Modal Struk Kompak (Ukuran & Desain Seragam dengan Histori Transaksi) */}
+      {/* Modal Struk Kompak (Palet Warna POS #FAF7F0 & #28665A) */}
       {receiptModalOpen && lastReceiptData && (
         <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
-          <div className="flex max-h-[92vh] w-full max-w-[380px] flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
-            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+          <div className="flex max-h-[92vh] w-full max-w-[380px] flex-col overflow-hidden rounded-t-3xl bg-[#FAF7F0] shadow-2xl sm:rounded-3xl">
+            <div className="flex items-center justify-between border-b border-[#1C2522]/10 bg-white px-5 py-3.5">
               <div>
-                <h3 className="text-sm font-extrabold text-slate-900">Detail struk</h3>
-                <p className="text-[11px] text-slate-500">
+                <h3 className="text-sm font-extrabold text-[#1C2522]">Detail struk</h3>
+                <p className="text-[11px] text-[#5C6B66]">
                   Tersimpan otomatis ke Histori Transaksi
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() => setReceiptModalOpen(false)}
-                className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                className="rounded-xl p-1.5 text-[#5C6B66] hover:bg-stone-100 hover:text-[#1C2522]"
                 title="Tutup"
               >
                 <X className="h-4 w-4" />
@@ -943,6 +943,7 @@ export default function PosPage() {
 
             <div className="flex-1 overflow-y-auto p-4">
               <ReceiptCardView
+                variant="pos"
                 data={lastReceiptData}
                 onPrintReceipt={() =>
                   setPrintModalState({ data: lastReceiptData, mode: "RECEIPT" })
@@ -955,7 +956,7 @@ export default function PosPage() {
                     href={`/dashboard/sales?tx=${encodeURIComponent(
                       lastReceiptData.transactionNumber
                     )}`}
-                    className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
+                    className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-[#1C2522]/15 bg-white py-2.5 text-xs font-bold text-[#1C2522] transition hover:bg-[#1C2522]/5"
                   >
                     Buka di Histori Transaksi
                     <ArrowUpRight className="h-3.5 w-3.5" />
