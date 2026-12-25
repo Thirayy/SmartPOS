@@ -11,7 +11,6 @@ import {
   RefreshCw,
   RotateCcw,
   Search,
-  User,
 } from "lucide-react";
 import type { SaleItemResponse, SaleResponse } from "@/types/sales";
 import { fetchApi, getBusinessId } from "@/lib/api";
@@ -24,6 +23,11 @@ import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import { cn, formatRupiah } from "@/lib/utils";
+import {
+  PrintableTicketData,
+  PrintTicketModal,
+} from "@/components/pos/PrintTicketModal";
+import { ReceiptCardView } from "@/components/pos/ReceiptCardView";
 
 type FilterState = {
   startDate: string;
@@ -115,6 +119,16 @@ export default function SalesHistoryPage() {
   const sessionRole = useSessionRole();
   const canCancel = isManagerRole(sessionRole);
 
+  const [businessMeta, setBusinessMeta] = useState<{
+    name: string;
+    location: string | null;
+    taxName: string;
+  }>({
+    name: "SmartPOS",
+    location: null,
+    taxName: "PB1",
+  });
+
   const [salesHistory, setSalesHistory] = useState<SaleResponse[]>([]);
   const [selectedSale, setSelectedSale] = useState<SaleResponse | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(true);
@@ -130,6 +144,22 @@ export default function SalesHistoryPage() {
   const [cancelError, setCancelError] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const [successMessage, setSuccessMessage] = useState("");
+
+  const [printMode, setPrintMode] = useState<"RECEIPT" | "KITCHEN" | null>(null);
+
+  useEffect(() => {
+    if (businessId === null) return;
+    fetchApi(`/businesses/${businessId}`)
+      .then((biz) => {
+        if (!biz) return;
+        setBusinessMeta({
+          name: biz.name || "SmartPOS",
+          location: biz.location || null,
+          taxName: biz.tax_name || "PB1",
+        });
+      })
+      .catch(() => {});
+  }, [businessId]);
 
   const queryString = useMemo(() => {
     const params = new URLSearchParams({
@@ -157,10 +187,22 @@ export default function SalesHistoryPage() {
       )) as SaleResponse[];
       const list = Array.isArray(data) ? data : [];
       setSalesHistory(list);
+
+      const requestedTx =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("tx")
+          : null;
+
       setSelectedSale((current) => {
         if (current) {
           const updated = list.find((sale) => sale.id === current.id);
           if (updated) return updated;
+        }
+        if (requestedTx) {
+          const matchedByTx = list.find(
+            (sale) => sale.transaction_number === requestedTx
+          );
+          if (matchedByTx) return matchedByTx;
         }
         return list[0] ?? null;
       });
@@ -183,6 +225,68 @@ export default function SalesHistoryPage() {
     () => groupSaleItems(selectedSale?.items),
     [selectedSale]
   );
+
+  const printableSelectedSale: PrintableTicketData | null = useMemo(() => {
+    if (!selectedSale) return null;
+    const computedSubtotal =
+      selectedSale.subtotal !== undefined && selectedSale.subtotal !== null
+        ? Number(selectedSale.subtotal)
+        : Number(selectedSale.total_amount) +
+          Number(selectedSale.discount || 0) -
+          Number(selectedSale.tax_amount || 0);
+    const rate = Number(selectedSale.tax_rate_snapshot || 0);
+
+    return {
+      businessName: businessMeta.name,
+      businessLocation: businessMeta.location,
+      transactionNumber: selectedSale.transaction_number,
+      createdAt: selectedSale.created_at,
+      orderType: selectedSale.order_type || "DINE_IN",
+      tableNumber: selectedSale.table_number,
+      cashierName:
+        selectedSale.cashier_name || `User #${selectedSale.cashier_user_id}`,
+      paymentMethod: selectedSale.payment_method,
+      status: selectedSale.status,
+      cancelReason: selectedSale.cancel_reason,
+      cancelledAt: selectedSale.cancelled_at,
+      items: groupedReceiptItems.map((g) => ({
+        name: g.productName,
+        totalQuantity: g.totalQuantity,
+        totalSubtotal: g.totalSubtotal,
+        variantLines: g.lines.some(
+          (l) => l.selected_options && l.selected_options.length > 0
+        )
+          ? g.lines.map((l) => ({
+              label:
+                l.selected_options && l.selected_options.length > 0
+                  ? l.selected_options
+                      .map((opt) =>
+                        Number(opt.price_delta_snapshot) > 0
+                          ? `${opt.option_name_snapshot} (+${formatRupiah(opt.price_delta_snapshot)})`
+                          : opt.option_name_snapshot
+                      )
+                      .join(" + ")
+                  : "Original",
+              quantity: l.quantity,
+            }))
+          : [],
+        notes: Array.from(
+          new Set(
+            g.lines
+              .map((l) => l.note)
+              .filter((n): n is string => Boolean(n && n.trim()))
+          )
+        ),
+      })),
+      subtotal: computedSubtotal,
+      discount: Number(selectedSale.discount || 0),
+      taxLabel: rate > 0 ? `${businessMeta.taxName} (${rate}%)` : businessMeta.taxName,
+      taxAmount: Number(selectedSale.tax_amount || 0),
+      totalAmount: Number(selectedSale.total_amount || 0),
+      amountReceived: Number(selectedSale.amount_received || 0),
+      changeAmount: Number(selectedSale.change_amount || 0),
+    };
+  }, [selectedSale, groupedReceiptItems, businessMeta]);
 
   const applyFilters = () => {
     if (filters.startDate && filters.endDate && filters.startDate > filters.endDate) {
@@ -257,7 +361,7 @@ export default function SalesHistoryPage() {
             Histori transaksi
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Pantau transaksi, filter periode, dan proses pembatalan atau retur.
+            Pantau transaksi, cetak struk & tiket dapur, serta proses pembatalan atau retur.
           </p>
         </div>
 
@@ -478,172 +582,39 @@ export default function SalesHistoryPage() {
           <div className="border-b border-slate-100 p-4 dark:border-slate-800">
             <h2 className="text-sm font-bold text-slate-900 dark:text-white">Detail struk</h2>
             <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-              Pilih transaksi untuk melihat rincian.
+              Pilih transaksi untuk melihat rincian atau mencetak.
             </p>
           </div>
 
-          {selectedSale ? (
+          {selectedSale && printableSelectedSale ? (
             <div className="p-4">
-              <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-xs dark:border-slate-700 dark:bg-slate-950/40">
-                <div className="border-b border-slate-200 pb-3 text-center dark:border-slate-700">
-                  <p className="text-sm font-black tracking-wider text-slate-900 dark:text-white">SMARTPOS</p>
-                  <p className="mt-1 font-mono text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
-                    {selectedSale.transaction_number}
-                  </p>
-                  <p className="mt-0.5 text-[10px] text-slate-400 dark:text-slate-500">
-                    {formatDateTime(selectedSale.created_at)}
-                  </p>
-                </div>
-
-                <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                  <Badge tone={selectedSale.status === "CANCELLED" ? "rose" : "emerald"}>
-                    {selectedSale.status === "CANCELLED" ? "Dibatalkan" : "Selesai"}
-                  </Badge>
-                  <Badge tone="slate">
-                    {orderTypeLabels[selectedSale.order_type ?? "DINE_IN"] ?? selectedSale.order_type}
-                    {selectedSale.table_number ? ` · Meja ${selectedSale.table_number}` : ""}
-                  </Badge>
-                  <Badge tone="slate">
-                    {paymentLabels[selectedSale.payment_method] ?? selectedSale.payment_method}
-                  </Badge>
-                  <Badge tone="slate">
-                    <User className="h-3 w-3" />
-                    {selectedSale.cashier_name || `User #${selectedSale.cashier_user_id}`}
-                  </Badge>
-                </div>
-
-                {/* Daftar Item Struk Terkategori per Produk */}
-                <div className="mt-3 max-h-60 space-y-2.5 overflow-y-auto border-y border-slate-200 py-3 dark:border-slate-700">
-                  {groupedReceiptItems.map((group) => {
-                    const hasVariants = group.lines.some(
-                      (l) => l.selected_options && l.selected_options.length > 0
-                    );
-                    const groupNotes = Array.from(
-                      new Set(group.lines.map((l) => l.note).filter(Boolean))
-                    );
-                    const singleLine = group.lines[0];
-
-                    return (
-                      <div key={group.key} className="flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
-                            {group.productName}{" "}
-                            <span className="font-extrabold text-indigo-700 dark:text-indigo-300">
-                              × {group.totalQuantity}
-                            </span>
-                          </p>
-
-                          {hasVariants ? (
-                            <div className="mt-1 flex flex-wrap gap-1">
-                              {group.lines.map((line) => {
-                                const label =
-                                  line.selected_options && line.selected_options.length > 0
-                                    ? line.selected_options
-                                        .map((opt) =>
-                                          Number(opt.price_delta_snapshot) > 0
-                                            ? `${opt.option_name_snapshot} (+${formatRupiah(opt.price_delta_snapshot)})`
-                                            : opt.option_name_snapshot
-                                        )
-                                        .join(" + ")
-                                    : "Original";
-                                return (
-                                  <span
-                                    key={line.id}
-                                    className="inline-flex items-center gap-1 rounded-md border border-indigo-200/80 bg-indigo-50/80 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-200"
-                                  >
-                                    <span>{label}</span>
-                                    <span className="font-extrabold">{line.quantity}</span>
-                                  </span>
-                                );
-                              })}
-                            </div>
-                          ) : singleLine ? (
-                            <p className="mt-0.5 text-[10px] text-slate-500 dark:text-slate-400">
-                              {group.totalQuantity}x @ {formatRupiah(singleLine.unit_selling_price)}
-                            </p>
-                          ) : null}
-
-                          {groupNotes.length > 0 ? (
-                            <p className="mt-0.5 text-[10px] italic text-slate-500 dark:text-slate-400">
-                              Catatan: {groupNotes.join("; ")}
-                            </p>
-                          ) : null}
-                        </div>
-
-                        <span className="shrink-0 text-[11px] font-bold text-slate-800 dark:text-slate-100">
-                          {formatRupiah(group.totalSubtotal)}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <div className="mt-3 space-y-1.5">
-                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
-                    <span>Subtotal</span>
-                    <span>
-                      {formatRupiah(
-                        selectedSale.subtotal !== undefined && selectedSale.subtotal !== null
-                          ? selectedSale.subtotal
-                          : Number(selectedSale.total_amount) +
-                              Number(selectedSale.discount || 0) -
-                              Number(selectedSale.tax_amount || 0)
-                      )}
-                    </span>
-                  </div>
-                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
-                    <span>Diskon</span>
-                    <span>{formatRupiah(selectedSale.discount ?? 0)}</span>
-                  </div>
-                  {Number(selectedSale.tax_amount || 0) > 0 ? (
-                    <div className="flex justify-between text-slate-500 dark:text-slate-400">
-                      <span>Pajak ({Number(selectedSale.tax_rate_snapshot || 0)}%)</span>
-                      <span>{formatRupiah(selectedSale.tax_amount ?? 0)}</span>
+              <ReceiptCardView
+                data={printableSelectedSale}
+                onPrintReceipt={() => setPrintMode("RECEIPT")}
+                onPrintKitchen={() => setPrintMode("KITCHEN")}
+                footerExtra={
+                  canCancel && selectedSale.status === "COMPLETED" ? (
+                    <div className="mt-2 grid grid-cols-2 gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => openCancelModal(selectedSale, "return")}
+                      >
+                        <RotateCcw className="h-3.5 w-3.5" />
+                        Retur
+                      </Button>
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        onClick={() => openCancelModal(selectedSale, "cancel")}
+                      >
+                        <Ban className="h-3.5 w-3.5" />
+                        Batalkan
+                      </Button>
                     </div>
-                  ) : null}
-                  <div className="flex justify-between text-sm font-black text-slate-900 dark:text-white">
-                    <span>Total</span>
-                    <span className="text-indigo-700 dark:text-indigo-300">{formatRupiah(selectedSale.total_amount)}</span>
-                  </div>
-                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
-                    <span>Diterima</span>
-                    <span>{formatRupiah(selectedSale.amount_received ?? 0)}</span>
-                  </div>
-                  <div className="flex justify-between text-slate-500 dark:text-slate-400">
-                    <span>Kembalian</span>
-                    <span>{formatRupiah(selectedSale.change_amount ?? 0)}</span>
-                  </div>
-                </div>
-
-                {selectedSale.status === "CANCELLED" ? (
-                  <div className="mt-3 rounded-lg border border-rose-200 bg-rose-50 p-2.5 text-[11px] text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
-                    <p className="font-bold">Transaksi dibatalkan</p>
-                    <p className="mt-0.5">{selectedSale.cancel_reason || "Tanpa alasan tercatat."}</p>
-                    <p className="mt-1 text-[10px] opacity-80">{formatDateTime(selectedSale.cancelled_at)}</p>
-                  </div>
-                ) : null}
-              </div>
-
-              {canCancel && selectedSale.status === "COMPLETED" ? (
-                <div className="mt-3 grid grid-cols-2 gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => openCancelModal(selectedSale, "return")}
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Retur
-                  </Button>
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    onClick={() => openCancelModal(selectedSale, "cancel")}
-                  >
-                    <Ban className="h-3.5 w-3.5" />
-                    Batalkan
-                  </Button>
-                </div>
-              ) : null}
+                  ) : null
+                }
+              />
             </div>
           ) : (
             <div className="p-4">
@@ -706,6 +677,14 @@ export default function SalesHistoryPage() {
           </div>
         </form>
       </Modal>
+
+      {printMode && printableSelectedSale && (
+        <PrintTicketModal
+          data={printableSelectedSale}
+          initialMode={printMode}
+          onClose={() => setPrintMode(null)}
+        />
+      )}
     </div>
   );
 }

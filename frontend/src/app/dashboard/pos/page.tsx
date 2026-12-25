@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import {
   Search,
   Trash2,
@@ -13,6 +14,9 @@ import {
   ShoppingBag,
   Bike,
   Pencil,
+  Printer,
+  Receipt,
+  ArrowUpRight,
 } from "lucide-react";
 import { fetchApi, getBusinessId } from "@/lib/api";
 import {
@@ -20,6 +24,11 @@ import {
   PosOptionPickerModal,
   SelectedBatchItem,
 } from "@/components/pos/PosOptionPickerModal";
+import {
+  PrintableTicketData,
+  PrintTicketModal,
+} from "@/components/pos/PrintTicketModal";
+import { ReceiptCardView } from "@/components/pos/ReceiptCardView";
 
 interface Product {
   id: number;
@@ -29,7 +38,9 @@ interface Product {
   stock: number;
 }
 
-interface BusinessTaxConfig {
+interface BusinessConfig {
+  name: string;
+  location?: string | null;
   tax_enabled: boolean;
   tax_name: string;
   tax_rate: number | string;
@@ -64,18 +75,6 @@ interface GroupedCartProduct {
   totalQuantity: number;
   totalSubtotal: number;
   lines: CartItem[];
-}
-
-interface LastReceiptSummary {
-  transactionNumber: string;
-  orderBadge: string;
-  groupedItems: GroupedCartProduct[];
-  subtotal: number;
-  taxLabel: string;
-  taxAmount: number;
-  totalAmount: number;
-  amountReceived: number;
-  changeAmount: number;
 }
 
 type OrderType = "DINE_IN" | "TAKEAWAY" | "DELIVERY";
@@ -165,7 +164,9 @@ function groupCartLines(lines: CartItem[]): GroupedCartProduct[] {
 export default function PosPage() {
   const businessId = getBusinessId();
   const [products, setProducts] = useState<Product[]>([]);
-  const [taxConfig, setTaxConfig] = useState<BusinessTaxConfig>({
+  const [businessConfig, setBusinessConfig] = useState<BusinessConfig>({
+    name: "SmartPOS",
+    location: null,
     tax_enabled: false,
     tax_name: "PB1",
     tax_rate: 10,
@@ -178,7 +179,13 @@ export default function PosPage() {
   const [amountReceived, setAmountReceived] = useState<string>("");
   const [loading, setLoading] = useState(false);
   const [mobileCartOpen, setMobileCartOpen] = useState(false);
-  const [lastReceipt, setLastReceipt] = useState<LastReceiptSummary | null>(null);
+
+  const [lastReceiptData, setLastReceiptData] = useState<PrintableTicketData | null>(null);
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [printModalState, setPrintModalState] = useState<{
+    data: PrintableTicketData;
+    mode: "RECEIPT" | "KITCHEN";
+  } | null>(null);
 
   const [optionsCache, setOptionsCache] = useState<Record<number, PosOptionGroup[]>>({});
   const [loadingOptionProductId, setLoadingOptionProductId] = useState<number | null>(null);
@@ -202,7 +209,9 @@ export default function PosPage() {
     fetchApi(`/businesses/${businessId}`)
       .then((biz) => {
         if (!biz) return;
-        setTaxConfig({
+        setBusinessConfig({
+          name: biz.name || "SmartPOS",
+          location: biz.location || null,
           tax_enabled: Boolean(biz.tax_enabled),
           tax_name: biz.tax_name || "PB1",
           tax_rate: Number(biz.tax_rate) || 0,
@@ -370,8 +379,8 @@ export default function PosPage() {
     (sum, item) => sum + item.unitPrice * item.quantity,
     0
   );
-  const taxRateNum = Number(taxConfig.tax_rate) || 0;
-  const taxAmount = taxConfig.tax_enabled
+  const taxRateNum = Number(businessConfig.tax_rate) || 0;
+  const taxAmount = businessConfig.tax_enabled
     ? calculateTaxHalfUp(subtotalAmount, taxRateNum)
     : 0;
   const grandTotal = subtotalAmount + taxAmount;
@@ -397,12 +406,14 @@ export default function PosPage() {
       const snapshotGrand = grandTotal;
       const snapshotPaid = paymentMethod === "CASH" ? receivedNum : grandTotal;
       const snapshotChange = paymentMethod === "CASH" ? Math.max(0, receivedNum - grandTotal) : 0;
+      const snapshotOrderType = orderType;
+      const snapshotPaymentMethod = paymentMethod;
 
       const payload = {
         idempotency_key: generateIdempotencyKey(),
-        order_type: orderType,
+        order_type: snapshotOrderType,
         table_number: cleanedTable || null,
-        payment_method: paymentMethod,
+        payment_method: snapshotPaymentMethod,
         amount_received: snapshotPaid,
         discount: 0,
         items: cart.map((item) => ({
@@ -418,26 +429,47 @@ export default function PosPage() {
         body: JSON.stringify(payload),
       });
 
-      const orderBadge =
-        res.order_type === "DINE_IN"
-          ? res.table_number
-            ? `Dine-in · Meja ${res.table_number}`
-            : "Dine-in"
-          : res.order_type === "TAKEAWAY"
-          ? "Takeaway"
-          : "Delivery";
+      const resolvedOrderType = res.order_type || snapshotOrderType;
+      const resolvedTable = res.table_number ?? (cleanedTable || null);
+      const taxLabelText = `${businessConfig.tax_name} (${taxRateNum}%)`;
+      const txNumber = res.transaction_number || "Transaksi Berhasil";
 
-      setLastReceipt({
-        transactionNumber: res.transaction_number || "Transaksi Berhasil",
-        orderBadge,
-        groupedItems: snapshotGrouped,
+      const printableData: PrintableTicketData = {
+        businessName: businessConfig.name,
+        businessLocation: businessConfig.location,
+        transactionNumber: txNumber,
+        createdAt: res.created_at || new Date().toISOString(),
+        orderType: resolvedOrderType,
+        tableNumber: resolvedTable,
+        cashierName: res.cashier_name || null,
+        paymentMethod: res.payment_method || snapshotPaymentMethod,
+        status: res.status || "COMPLETED",
+        items: snapshotGrouped.map((g) => ({
+          name: g.name,
+          totalQuantity: g.totalQuantity,
+          totalSubtotal: g.totalSubtotal,
+          variantLines: g.lines.some((l) => l.selectedOptions.length > 0)
+            ? g.lines.map((l) => ({
+                label:
+                  l.selectedOptions.length > 0
+                    ? l.selectedOptions.map((o) => o.name).join(" + ")
+                    : "Original",
+                quantity: l.quantity,
+              }))
+            : [],
+          notes: Array.from(new Set(g.lines.map((l) => l.note).filter(Boolean))),
+        })),
         subtotal: snapshotSubtotal,
-        taxLabel: `${taxConfig.tax_name} (${taxRateNum}%)`,
+        discount: Number(res.discount) || 0,
+        taxLabel: taxLabelText,
         taxAmount: snapshotTax,
         totalAmount: snapshotGrand,
         amountReceived: snapshotPaid,
         changeAmount: snapshotChange,
-      });
+      };
+
+      setLastReceiptData(printableData);
+      setReceiptModalOpen(true);
 
       setCart([]);
       setTableNumber("");
@@ -520,7 +552,6 @@ export default function PosPage() {
                   key={group.productId}
                   className="space-y-2 rounded-xl border border-[#1C2522]/10 bg-white/90 p-3 shadow-2xs"
                 >
-                  {/* Baris Utama: Nama Produk × Total Qty & Subtotal Produk */}
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
@@ -532,7 +563,6 @@ export default function PosPage() {
                         </span>
                       </div>
 
-                      {/* Indikator Rincian Varian (misal: peach 2, stroberi 2) */}
                       {hasVariantBreakdown && (
                         <div className="mt-1.5 flex flex-wrap gap-1">
                           {group.lines.map((line) => {
@@ -565,7 +595,6 @@ export default function PosPage() {
                     </span>
                   </div>
 
-                  {/* Aksi per Produk: Edit (buka pop-up terisi) & Hapus */}
                   <div className="flex items-center justify-end gap-1.5 border-t border-[#1C2522]/5 pt-2">
                     <button
                       type="button"
@@ -595,7 +624,7 @@ export default function PosPage() {
       {/* Checkout Controls */}
       <div className="space-y-3 border-t border-[#1C2522]/10 pt-3">
         <div className="space-y-1">
-          {taxConfig.tax_enabled && (
+          {businessConfig.tax_enabled && (
             <>
               <div className="flex items-center justify-between text-xs text-[#5C6B66]">
                 <span>Subtotal</span>
@@ -605,7 +634,7 @@ export default function PosPage() {
               </div>
               <div className="flex items-center justify-between text-xs text-[#5C6B66]">
                 <span>
-                  {taxConfig.tax_name} ({taxRateNum}%)
+                  {businessConfig.tax_name} ({taxRateNum}%)
                 </span>
                 <span className="tabular-money font-semibold text-[#1C2522]">
                   Rp{taxAmount.toLocaleString("id-ID")}
@@ -621,7 +650,6 @@ export default function PosPage() {
           </div>
         </div>
 
-        {/* Metode Pembayaran */}
         <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
@@ -700,80 +728,63 @@ export default function PosPage() {
 
   return (
     <div className="space-y-4">
-      {lastReceipt && (
-        <div className="gnome-glass space-y-2.5 rounded-2xl border-l-4 border-l-[#28665A] p-4">
-          <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <CheckCircle2 className="h-5 w-5 shrink-0 text-[#28665A]" />
-              <div>
-                <p className="text-xs font-extrabold text-[#1C2522]">
-                  Transaksi Berhasil · {lastReceipt.transactionNumber}
-                </p>
-                <p className="text-[11px] font-medium text-[#5C6B66]">
-                  {lastReceipt.orderBadge}
-                </p>
-              </div>
+      {/* Compact Post-Checkout Bar (Ringkas & Terhubung ke Histori Transaksi) */}
+      {lastReceiptData && (
+        <div className="gnome-glass flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border-l-4 border-l-[#28665A] px-4 py-3">
+          <div className="flex items-center gap-2.5">
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-[#28665A]" />
+            <div className="text-xs">
+              <span className="font-extrabold text-[#1C2522]">
+                Transaksi Berhasil · {lastReceiptData.transactionNumber}
+              </span>
+              <span className="ml-2 font-semibold text-[#28665A]">
+                Rp{lastReceiptData.totalAmount.toLocaleString("id-ID")}
+              </span>
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setLastReceipt(null)}
+              onClick={() => setReceiptModalOpen(true)}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#28665A]/30 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#28665A] hover:bg-[#28665A]/10"
+            >
+              <Receipt className="h-3.5 w-3.5" />
+              Lihat Struk
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setPrintModalState({ data: lastReceiptData, mode: "RECEIPT" })
+              }
+              className="inline-flex items-center gap-1 rounded-xl bg-[#28665A] px-2.5 py-1.5 text-[11px] font-bold text-white shadow-2xs hover:bg-[#205248]"
+            >
+              <Printer className="h-3.5 w-3.5" />
+              Cetak
+            </button>
+            <Link
+              href={`/dashboard/sales?tx=${encodeURIComponent(
+                lastReceiptData.transactionNumber
+              )}`}
+              className="inline-flex items-center gap-1 rounded-xl border border-[#1C2522]/15 bg-white px-2.5 py-1.5 text-[11px] font-bold text-[#1C2522] hover:bg-stone-100"
+            >
+              Histori Transaksi
+              <ArrowUpRight className="h-3.5 w-3.5" />
+            </Link>
+            <button
+              type="button"
+              onClick={() => setLastReceiptData(null)}
               className="rounded-lg p-1 text-[#5C6B66] hover:bg-white"
+              title="Tutup notifikasi"
             >
               <X className="h-4 w-4" />
             </button>
-          </div>
-
-          <div className="space-y-1.5 border-y border-[#1C2522]/10 py-2 text-xs">
-            {lastReceipt.groupedItems.map((g) => {
-              const hasVars = g.lines.some((l) => l.selectedOptions.length > 0);
-              return (
-                <div key={g.productId} className="flex items-start justify-between gap-2">
-                  <div>
-                    <p className="font-bold text-[#1C2522]">
-                      {g.name} × {g.totalQuantity}
-                    </p>
-                    {hasVars && (
-                      <div className="mt-0.5 flex flex-wrap gap-1">
-                        {g.lines.map((l) => (
-                          <span
-                            key={l.cartKey}
-                            className="rounded bg-[#28665A]/10 px-1.5 py-0.5 text-[10px] font-semibold text-[#28665A]"
-                          >
-                            {l.selectedOptions.length > 0
-                              ? l.selectedOptions.map((o) => o.name).join(" + ")
-                              : "Original"}{" "}
-                            {l.quantity}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                  <span className="tabular-money font-bold text-[#1C2522]">
-                    Rp{g.totalSubtotal.toLocaleString("id-ID")}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#5C6B66]">
-            <span>
-              Total: <strong className="text-[#1C2522]">Rp{lastReceipt.totalAmount.toLocaleString("id-ID")}</strong>
-              {lastReceipt.taxAmount > 0
-                ? ` (termasuk ${lastReceipt.taxLabel} Rp${lastReceipt.taxAmount.toLocaleString("id-ID")})`
-                : ""}
-            </span>
-            <span>
-              Diterima: <strong className="text-[#1C2522]">Rp{lastReceipt.amountReceived.toLocaleString("id-ID")}</strong> · Kembalian:{" "}
-              <strong className="text-[#28665A]">Rp{lastReceipt.changeAmount.toLocaleString("id-ID")}</strong>
-            </span>
           </div>
         </div>
       )}
 
       {/* ASYMMETRIC POS WORKSPACE */}
       <div className="grid gap-6 lg:grid-cols-[1.85fr_1fr]">
-        {/* LEFT: KATALOG PRODUK */}
         <div className="space-y-4">
           <div className="gnome-glass flex items-center gap-2.5 rounded-2xl px-4 py-2.5">
             <Search className="h-4 w-4 text-[#5C6B66]" />
@@ -838,7 +849,6 @@ export default function PosPage() {
           </div>
         </div>
 
-        {/* RIGHT: DESKTOP STICKY CART PANEL */}
         <div className="hidden lg:block">
           <div className="gnome-glass sticky top-24 rounded-2xl p-5">
             {CartPanelContent}
@@ -846,7 +856,6 @@ export default function PosPage() {
         </div>
       </div>
 
-      {/* MOBILE / TABLET FLOATING CHECKOUT BAR (< 1024px) */}
       {cart.length > 0 && (
         <div className="fixed bottom-20 left-3 right-3 z-30 md:bottom-4 lg:hidden">
           <button
@@ -865,7 +874,6 @@ export default function PosPage() {
         </div>
       )}
 
-      {/* MOBILE / TABLET BOTTOM SHEET MODAL */}
       {mobileCartOpen && (
         <div className="fixed inset-0 z-50 flex items-end bg-black/40 backdrop-blur-xs lg:hidden">
           <div className="w-full rounded-t-3xl bg-[#FAF7F0] p-5 shadow-2xl">
@@ -883,7 +891,6 @@ export default function PosPage() {
         </div>
       )}
 
-      {/* MODAL PILIH / EDIT VARIAN SEKALI BUKA */}
       {pickerState && (
         <PosOptionPickerModal
           product={pickerState.product}
@@ -910,6 +917,61 @@ export default function PosPage() {
             );
             setPickerState(null);
           }}
+        />
+      )}
+
+      {/* Modal Struk Kompak (Ukuran & Desain Seragam dengan Histori Transaksi) */}
+      {receiptModalOpen && lastReceiptData && (
+        <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/50 backdrop-blur-xs sm:items-center sm:p-4">
+          <div className="flex max-h-[92vh] w-full max-w-[380px] flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl sm:rounded-3xl">
+            <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5">
+              <div>
+                <h3 className="text-sm font-extrabold text-slate-900">Detail struk</h3>
+                <p className="text-[11px] text-slate-500">
+                  Tersimpan otomatis ke Histori Transaksi
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReceiptModalOpen(false)}
+                className="rounded-xl p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+                title="Tutup"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4">
+              <ReceiptCardView
+                data={lastReceiptData}
+                onPrintReceipt={() =>
+                  setPrintModalState({ data: lastReceiptData, mode: "RECEIPT" })
+                }
+                onPrintKitchen={() =>
+                  setPrintModalState({ data: lastReceiptData, mode: "KITCHEN" })
+                }
+                footerExtra={
+                  <Link
+                    href={`/dashboard/sales?tx=${encodeURIComponent(
+                      lastReceiptData.transactionNumber
+                    )}`}
+                    className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-100"
+                  >
+                    Buka di Histori Transaksi
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </Link>
+                }
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {printModalState && (
+        <PrintTicketModal
+          data={printModalState.data}
+          initialMode={printModalState.mode}
+          onClose={() => setPrintModalState(null)}
         />
       )}
     </div>
