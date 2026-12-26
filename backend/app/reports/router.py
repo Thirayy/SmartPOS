@@ -16,7 +16,7 @@ from app.core.database import get_db
 from app.core.dates import utc_naive_bounds
 from app.expenses.models import Expense
 from app.products.models import InventoryMovement, Product
-from app.sales.models import Sale, SaleItem
+from app.sales.models import Sale, SaleItem, SaleReturn
 
 router = APIRouter(
     prefix="/businesses/{business_id}/reports",
@@ -50,6 +50,7 @@ MOVEMENT_TYPE_LABELS = {
     "STOCK_IN": "Stok Masuk",
     "STOCK_OUT": "Stok Keluar",
     "SALE": "Penjualan",
+    "RETURN": "Retur Penjualan",
     "ADJUSTMENT": "Penyesuaian",
 }
 
@@ -108,7 +109,6 @@ def _period_suffix(start_date: date | None, end_date: date | None) -> str:
 
 def _csv_stream_response(rows: list[list[object]], filename: str) -> StreamingResponse:
     buffer = io.StringIO()
-    # UTF-8 BOM agar Excel langsung mengenali karakter UTF-8 dengan benar
     buffer.write("\ufeff")
     writer = csv.writer(buffer)
     for row in rows:
@@ -143,10 +143,24 @@ def get_dashboard_report(
     )
     sales_agg = _apply_sale_period(sales_query, start_date, end_date).first()
 
-    gross_sales = sales_agg.gross_sales
-    total_tax = sales_agg.tax
+    returns_query = (
+        db.query(
+            func.coalesce(func.sum(SaleReturn.refund_amount), Decimal("0.00")).label("refund_amount"),
+            func.coalesce(func.sum(SaleReturn.refunded_tax), Decimal("0.00")).label("refunded_tax"),
+            func.coalesce(func.sum(SaleReturn.refunded_cost), Decimal("0.00")).label("refunded_cost"),
+        )
+        .join(Sale, Sale.id == SaleReturn.sale_id)
+        .filter(
+            Sale.business_id == business_id,
+            Sale.status == "COMPLETED",
+        )
+    )
+    returns_agg = _apply_sale_period(returns_query, start_date, end_date).first()
+
+    gross_sales = max(Decimal("0.00"), sales_agg.gross_sales - returns_agg.refund_amount)
+    total_tax = max(Decimal("0.00"), sales_agg.tax - returns_agg.refunded_tax)
     total_omzet = gross_sales - total_tax
-    total_cogs = sales_agg.cogs
+    total_cogs = max(Decimal("0.00"), sales_agg.cogs - returns_agg.refunded_cost)
     total_transactions = sales_agg.tx_count
     estimated_gross_profit = total_omzet - total_cogs
 
@@ -160,14 +174,19 @@ def get_dashboard_report(
 
     estimated_operating_result = estimated_gross_profit - total_expenses
 
+    net_qty_expr = SaleItem.quantity - SaleItem.returned_quantity
     best_sellers_query = (
         db.query(
             Product.name,
-            func.sum(SaleItem.quantity).label("total_qty"),
+            func.sum(net_qty_expr).label("total_qty"),
         )
         .join(SaleItem, SaleItem.product_id == Product.id)
         .join(Sale, Sale.id == SaleItem.sale_id)
-        .filter(Sale.business_id == business_id, Sale.status == "COMPLETED")
+        .filter(
+            Sale.business_id == business_id,
+            Sale.status == "COMPLETED",
+            net_qty_expr > 0,
+        )
     )
     best_sellers_query = _apply_sale_period(
         best_sellers_query, start_date, end_date
@@ -214,6 +233,7 @@ def export_sales_csv(
         db.query(Sale)
         .options(
             selectinload(Sale.cashier),
+            selectinload(Sale.returns),
             selectinload(Sale.items).selectinload(SaleItem.product),
             selectinload(Sale.items).selectinload(SaleItem.selected_options),
         )
@@ -256,22 +276,37 @@ def export_sales_csv(
         for item in sale.items:
             opts = [opt.option_name_snapshot for opt in item.selected_options]
             opt_part = f" ({', '.join(opts)})" if opts else ""
+            ret_part = f" [Retur: {item.returned_quantity}]" if item.returned_quantity > 0 else ""
             note_part = f" [Catatan: {item.note}]" if item.note else ""
             item_summaries.append(
-                f"{item.product_name}{opt_part} x{item.quantity}{note_part}"
+                f"{item.product_name}{opt_part} x{item.quantity}{ret_part}{note_part}"
             )
 
-        total_amount = Decimal(sale.total_amount or 0)
-        tax_amount = Decimal(sale.tax_amount or 0)
-        discount_amount = Decimal(sale.discount or 0)
-        subtotal_amount = (
+        refunded_total = sum((Decimal(r.refund_amount or 0) for r in sale.returns), Decimal("0.00"))
+        refunded_discount = sum((Decimal(r.refunded_discount or 0) for r in sale.returns), Decimal("0.00"))
+        refunded_tax = sum((Decimal(r.refunded_tax or 0) for r in sale.returns), Decimal("0.00"))
+        refunded_cost = sum((Decimal(r.refunded_cost or 0) for r in sale.returns), Decimal("0.00"))
+
+        total_amount = max(Decimal("0.00"), Decimal(sale.total_amount or 0) - refunded_total)
+        tax_amount = max(Decimal("0.00"), Decimal(sale.tax_amount or 0) - refunded_tax)
+        discount_amount = max(Decimal("0.00"), Decimal(sale.discount or 0) - refunded_discount)
+        raw_subtotal = (
             Decimal(sale.subtotal)
             if sale.subtotal is not None
-            else total_amount + discount_amount - tax_amount
+            else Decimal(sale.total_amount or 0) + Decimal(sale.discount or 0) - Decimal(sale.tax_amount or 0)
         )
+        returned_sub = sum((Decimal(r.returned_subtotal or 0) for r in sale.returns), Decimal("0.00"))
+        subtotal_amount = max(Decimal("0.00"), raw_subtotal - returned_sub)
         net_omzet = total_amount - tax_amount
-        total_cost = Decimal(sale.total_cost or 0)
+        total_cost = max(Decimal("0.00"), Decimal(sale.total_cost or 0) - refunded_cost)
         gross_profit = net_omzet - total_cost
+
+        if sale.status == "CANCELLED":
+            status_label = "Dibatalkan"
+        elif refunded_total > Decimal("0.00"):
+            status_label = "Retur Sebagian" if total_amount > Decimal("0.00") else "Diretur Penuh"
+        else:
+            status_label = "Selesai"
 
         rows.append(
             [
@@ -281,7 +316,7 @@ def export_sales_csv(
                 sale.table_number or "",
                 sale.cashier_name or f"User #{sale.cashier_user_id}",
                 PAYMENT_METHOD_LABELS.get(sale.payment_method, sale.payment_method),
-                "Dibatalkan" if sale.status == "CANCELLED" else "Selesai",
+                status_label,
                 "; ".join(item_summaries),
                 f"{subtotal_amount:.2f}",
                 f"{discount_amount:.2f}",

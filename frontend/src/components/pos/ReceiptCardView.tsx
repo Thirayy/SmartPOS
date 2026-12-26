@@ -13,6 +13,7 @@ interface ReceiptCardViewProps {
   variant?: "pos" | "dashboard";
   onPrintReceipt: () => void;
   onPrintKitchen: () => void;
+  topBanner?: React.ReactNode;
   footerExtra?: React.ReactNode;
 }
 
@@ -33,6 +34,7 @@ export function ReceiptCardView({
   variant = "dashboard",
   onPrintReceipt,
   onPrintKitchen,
+  topBanner,
   footerExtra,
 }: ReceiptCardViewProps) {
   const isCancelled = data.status === "CANCELLED";
@@ -208,6 +210,7 @@ export function ReceiptCardView({
 
   return (
     <div className="w-full">
+      {topBanner}
       <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 p-4 text-xs dark:border-slate-700 dark:bg-slate-900">
         <div className="border-b border-slate-200 pb-3 text-center dark:border-slate-700">
           <p className="text-sm font-black tracking-wider text-slate-900 dark:text-white">

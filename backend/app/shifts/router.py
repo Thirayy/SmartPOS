@@ -14,7 +14,7 @@ from app.auth.dependencies import (
 )
 from app.auth.models import User
 from app.core.database import get_db
-from app.sales.models import Sale
+from app.sales.models import Sale, SaleReturn
 from app.shifts.models import SHIFT_CLOSED, SHIFT_OPEN, Shift
 from app.shifts.schemas import (
     ShiftCloseRequest,
@@ -55,7 +55,7 @@ def _shift_summary(db: Session, shift: Shift) -> dict:
         .first()
     )
 
-    cash_refunds = (
+    cash_cancel_refunds = (
         db.query(func.coalesce(func.sum(Sale.total_amount), Decimal("0.00")))
         .filter(
             Sale.business_id == shift.business_id,
@@ -69,9 +69,25 @@ def _shift_summary(db: Session, shift: Shift) -> dict:
         .first()
     )
 
+    cash_partial_refunds = (
+        db.query(func.coalesce(func.sum(SaleReturn.refund_amount), Decimal("0.00")))
+        .join(Sale, Sale.id == SaleReturn.sale_id)
+        .filter(
+            Sale.business_id == shift.business_id,
+            Sale.cashier_user_id == shift.cashier_user_id,
+            Sale.payment_method == "CASH",
+            Sale.status == "COMPLETED",
+            SaleReturn.created_at >= shift.opened_at,
+            SaleReturn.created_at <= period_end,
+        )
+        .first()
+    )
+
     total_cash_sales = cash_in[0] or Decimal("0.00")
     total_transactions = int(cash_in[1] or 0)
-    total_cash_refunds = cash_refunds[0] or Decimal("0.00")
+    total_cash_refunds = (cash_cancel_refunds[0] or Decimal("0.00")) + (
+        cash_partial_refunds[0] or Decimal("0.00")
+    )
     expected_cash = shift.opening_cash + total_cash_sales - total_cash_refunds
 
     return {

@@ -22,11 +22,11 @@ from app.businesses.models import Business
 from app.core.dates import utc_naive_bounds
 from app.core.database import get_db
 from app.members.models import ROLE_CASHIER
-from app.ingredients.models import Ingredient, IngredientMovement, ProductRecipeItem
 from app.products.models import InventoryMovement, Product, ProductOptionGroup, ProductOptionItem
-from app.sales.models import Sale, SaleItem, SaleItemOption
+from app.sales.models import Sale, SaleItem, SaleItemOption, SaleReturn, SaleReturnItem
 from app.sales.schemas import (
     CheckoutRequest,
+    PartialReturnRequest,
     SaleCancelRequest,
     SaleResponse,
 )
@@ -161,56 +161,6 @@ def checkout(
                         f"(Sisa: {product.stock})"
                     ),
                 )
-
-        recipe_rows = (
-            db.query(ProductRecipeItem)
-            .filter(
-                ProductRecipeItem.product_id.in_(product_ids),
-                ProductRecipeItem.business_id == business_id,
-            )
-            .all()
-        )
-        required_ingredients: dict[int, Decimal] = {}
-        for recipe_row in recipe_rows:
-            needed = Decimal(str(recipe_row.quantity_required)) * Decimal(
-                total_quantities[recipe_row.product_id]
-            )
-            required_ingredients[recipe_row.ingredient_id] = (
-                required_ingredients.get(recipe_row.ingredient_id, Decimal("0.000"))
-                + needed
-            )
-
-        ingredients_by_id: dict[int, Ingredient] = {}
-        if required_ingredients:
-            ingredient_ids = sorted(required_ingredients)
-            locked_ingredients = (
-                db.query(Ingredient)
-                .filter(
-                    Ingredient.id.in_(ingredient_ids),
-                    Ingredient.business_id == business_id,
-                )
-                .order_by(Ingredient.id)
-                .with_for_update()
-                .all()
-            )
-            ingredients_by_id = {ing.id: ing for ing in locked_ingredients}
-            for ing_id in ingredient_ids:
-                ing = ingredients_by_id.get(ing_id)
-                if ing is None or not ing.is_active:
-                    raise HTTPException(
-                        status_code=400,
-                        detail="Bahan baku pada resep produk tidak ditemukan atau sudah tidak aktif",
-                    )
-                needed_qty = required_ingredients[ing_id]
-                available_qty = Decimal(str(ing.current_stock))
-                if available_qty < needed_qty:
-                    raise HTTPException(
-                        status_code=400,
-                        detail=(
-                            f"Stok bahan baku '{ing.name}' tidak mencukupi "
-                            f"(Butuh: {needed_qty} {ing.unit}, Sisa: {available_qty} {ing.unit})"
-                        ),
-                    )
 
         option_groups = (
             db.query(ProductOptionGroup)
@@ -352,6 +302,7 @@ def checkout(
                 sale_id=new_sale.id,
                 product_id=prod.id,
                 quantity=item_data["quantity"],
+                returned_quantity=0,
                 base_unit_price=item_data["base_unit_price"],
                 unit_selling_price=item_data["unit_selling_price"],
                 unit_cost_price=item_data["unit_cost_price"],
@@ -382,23 +333,6 @@ def checkout(
                     business_id=business_id,
                     movement_type="SALE",
                     quantity=deducted_qty,
-                    reference_sale_id=new_sale.id,
-                    user_id=current_user.id,
-                    reason=f"POS Sale {transaction_number}",
-                )
-            )
-
-        for ing_id in sorted(required_ingredients):
-            ing = ingredients_by_id[ing_id]
-            deducted_ing_qty = required_ingredients[ing_id]
-            ing.current_stock = Decimal(str(ing.current_stock)) - deducted_ing_qty
-            db.add(
-                IngredientMovement(
-                    ingredient_id=ing.id,
-                    business_id=business_id,
-                    movement_type="SALE_DEDUCT",
-                    quantity=deducted_ing_qty,
-                    unit_cost_snapshot=ing.unit_cost,
                     reference_sale_id=new_sale.id,
                     user_id=current_user.id,
                     reason=f"POS Sale {transaction_number}",
@@ -525,6 +459,15 @@ def _cancel_or_return_sale(
             detail="Hanya transaksi selesai yang dapat dibatalkan atau diretur",
         )
 
+    if sale.returns:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Transaksi ini sudah memiliki retur sebagian dan tidak dapat "
+                "dibatalkan penuh. Gunakan Retur Sebagian untuk mengembalikan sisa item."
+            ),
+        )
+
     before = snapshot(sale, SALE_AUDIT_FIELDS)
     sale_items = (
         db.query(SaleItem).filter(SaleItem.sale_id == sale.id).all()
@@ -558,47 +501,6 @@ def _cancel_or_return_sale(
                 reason=f"{action.title()} {sale.transaction_number}: {payload.reason}",
             )
         )
-
-    deducted_ing_movements = (
-        db.query(IngredientMovement)
-        .filter(
-            IngredientMovement.reference_sale_id == sale.id,
-            IngredientMovement.business_id == business_id,
-            IngredientMovement.movement_type == "SALE_DEDUCT",
-        )
-        .all()
-    )
-    if deducted_ing_movements:
-        restore_ing_ids = sorted({m.ingredient_id for m in deducted_ing_movements})
-        locked_restore_ings = (
-            db.query(Ingredient)
-            .filter(
-                Ingredient.id.in_(restore_ing_ids),
-                Ingredient.business_id == business_id,
-            )
-            .order_by(Ingredient.id)
-            .with_for_update()
-            .all()
-        )
-        restore_ings_by_id = {ing.id: ing for ing in locked_restore_ings}
-        for mov in deducted_ing_movements:
-            ing = restore_ings_by_id.get(mov.ingredient_id)
-            if ing is None:
-                continue
-            restore_qty = Decimal(str(mov.quantity))
-            ing.current_stock = Decimal(str(ing.current_stock)) + restore_qty
-            db.add(
-                IngredientMovement(
-                    ingredient_id=ing.id,
-                    business_id=business_id,
-                    movement_type="SALE_RETURN",
-                    quantity=restore_qty,
-                    unit_cost_snapshot=mov.unit_cost_snapshot,
-                    reference_sale_id=sale.id,
-                    user_id=current_user.id,
-                    reason=f"{action.title()} {sale.transaction_number}: {payload.reason}",
-                )
-            )
 
     sale.status = "CANCELLED"
     sale.cancelled_at = datetime.utcnow()
@@ -663,3 +565,242 @@ def return_sale(
         current_user=current_user,
         db=db,
     )
+
+
+@router.post(
+    "/{sale_id}/partial-return",
+    response_model=SaleResponse,
+    dependencies=[Depends(require_roles("OWNER", "MANAGER"))],
+)
+def partial_return_sale(
+    business_id: int,
+    sale_id: int,
+    payload: PartialReturnRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    sale = (
+        db.query(Sale)
+        .filter(Sale.id == sale_id, Sale.business_id == business_id)
+        .with_for_update()
+        .first()
+    )
+    if sale is None:
+        raise HTTPException(status_code=404, detail="Transaksi tidak ditemukan")
+
+    if sale.status != "COMPLETED":
+        raise HTTPException(
+            status_code=400,
+            detail="Hanya transaksi selesai yang dapat diretur sebagian",
+        )
+
+    requested_by_item_id: dict[int, int] = {}
+    for req_item in payload.items:
+        if req_item.sale_item_id in requested_by_item_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Item yang diretur dalam satu permintaan tidak boleh duplikat",
+            )
+        requested_by_item_id[req_item.sale_item_id] = req_item.quantity
+
+    sale_items = (
+        db.query(SaleItem)
+        .filter(SaleItem.sale_id == sale.id)
+        .order_by(SaleItem.id)
+        .with_for_update()
+        .all()
+    )
+    sale_items_by_id = {item.id: item for item in sale_items}
+
+    matched_items: list[tuple[SaleItem, int]] = []
+    for sale_item_id, req_qty in requested_by_item_id.items():
+        sale_item = sale_items_by_id.get(sale_item_id)
+        if sale_item is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Item transaksi ID {sale_item_id} tidak ditemukan pada struk ini",
+            )
+        remaining = sale_item.remaining_quantity
+        if remaining <= 0:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Item '{sale_item.product_name}' sudah diretur seluruhnya",
+            )
+        if req_qty > remaining:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Jumlah retur untuk '{sale_item.product_name}' melebihi sisa "
+                    f"yang dapat diretur (Sisa: {remaining})"
+                ),
+            )
+        matched_items.append((sale_item, req_qty))
+
+    before = {
+        **snapshot(sale, SALE_AUDIT_FIELDS),
+        "returned_amount": str(sale.returned_amount),
+    }
+
+    orig_subtotal = (
+        Decimal(str(sale.subtotal))
+        if sale.subtotal is not None
+        else sum((Decimal(str(it.subtotal)) for it in sale_items), Decimal("0.00"))
+    )
+    orig_discount = Decimal(str(sale.discount or 0))
+    orig_tax = Decimal(str(sale.tax_amount or 0))
+    orig_total = Decimal(str(sale.total_amount or 0))
+    tax_rate = Decimal(str(sale.tax_rate_snapshot or 0))
+
+    returned_subtotal = Decimal("0.00")
+    refunded_cost = Decimal("0.00")
+    for sale_item, req_qty in matched_items:
+        unit_sell = Decimal(str(sale_item.unit_selling_price))
+        unit_cost = Decimal(str(sale_item.unit_cost_price))
+        returned_subtotal += unit_sell * req_qty
+        refunded_cost += unit_cost * req_qty
+
+    existing_returns = list(sale.returns)
+    already_refunded_discount = sum(
+        (Decimal(str(r.refunded_discount or 0)) for r in existing_returns),
+        Decimal("0.00"),
+    )
+    already_refunded_tax = sum(
+        (Decimal(str(r.refunded_tax or 0)) for r in existing_returns),
+        Decimal("0.00"),
+    )
+    already_refunded_amount = sum(
+        (Decimal(str(r.refund_amount or 0)) for r in existing_returns),
+        Decimal("0.00"),
+    )
+
+    all_items_fully_returned = all(
+        (it.returned_quantity + requested_by_item_id.get(it.id, 0)) == it.quantity
+        for it in sale_items
+    )
+
+    if all_items_fully_returned:
+        refunded_discount = max(Decimal("0.00"), orig_discount - already_refunded_discount)
+        refunded_tax = max(Decimal("0.00"), orig_tax - already_refunded_tax)
+        refund_amount = max(Decimal("0.00"), orig_total - already_refunded_amount)
+    else:
+        if orig_subtotal > Decimal("0.00") and orig_discount > Decimal("0.00"):
+            raw_disc = (orig_discount * returned_subtotal / orig_subtotal).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            max_disc = max(Decimal("0.00"), orig_discount - already_refunded_discount)
+            refunded_discount = min(raw_disc, max_disc)
+        else:
+            refunded_discount = Decimal("0.00")
+
+        refunded_taxable = returned_subtotal - refunded_discount
+        if tax_rate > Decimal("0.00") and orig_tax > Decimal("0.00"):
+            raw_tax = (refunded_taxable * tax_rate / Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+            max_tax = max(Decimal("0.00"), orig_tax - already_refunded_tax)
+            refunded_tax = min(raw_tax, max_tax)
+        else:
+            refunded_tax = Decimal("0.00")
+
+        refund_amount = refunded_taxable + refunded_tax
+
+    product_ids = sorted({sale_item.product_id for sale_item, _ in matched_items})
+    products = (
+        db.query(Product)
+        .filter(
+            Product.id.in_(product_ids),
+            Product.business_id == business_id,
+        )
+        .order_by(Product.id)
+        .with_for_update()
+        .all()
+    )
+    products_by_id = {product.id: product for product in products}
+
+    return_number = f"RTR-{uuid.uuid4().hex[:8].upper()}"
+    sale_return = SaleReturn(
+        sale_id=sale.id,
+        business_id=business_id,
+        return_number=return_number,
+        returned_subtotal=returned_subtotal,
+        refunded_discount=refunded_discount,
+        refunded_tax=refunded_tax,
+        refund_amount=refund_amount,
+        refunded_cost=refunded_cost,
+        reason=payload.reason,
+        created_by_user_id=current_user.id,
+    )
+    db.add(sale_return)
+    db.flush()
+
+    for sale_item, req_qty in matched_items:
+        unit_sell = Decimal(str(sale_item.unit_selling_price))
+        unit_cost = Decimal(str(sale_item.unit_cost_price))
+        line_sub = unit_sell * req_qty
+
+        sale_item.returned_quantity += req_qty
+        db.add(
+            SaleReturnItem(
+                sale_return_id=sale_return.id,
+                sale_item_id=sale_item.id,
+                product_id=sale_item.product_id,
+                quantity=req_qty,
+                unit_selling_price=unit_sell,
+                unit_cost_price=unit_cost,
+                subtotal=line_sub,
+            )
+        )
+
+        product = products_by_id.get(sale_item.product_id)
+        if product is not None:
+            product.stock += req_qty
+            db.add(
+                InventoryMovement(
+                    product_id=product.id,
+                    business_id=business_id,
+                    movement_type="RETURN",
+                    quantity=req_qty,
+                    reference_sale_id=sale.id,
+                    user_id=current_user.id,
+                    reason=f"Partial Return {sale.transaction_number} ({return_number}): {payload.reason}",
+                )
+            )
+
+    db.flush()
+    db.refresh(sale)
+
+    prev_returned_amount = Decimal(str(before.get("returned_amount") or "0.00"))
+    prev_net_total = Decimal(str(sale.total_amount)) - prev_returned_amount
+    new_net_total = Decimal(str(sale.total_amount)) - Decimal(str(sale.returned_amount))
+    returned_items_summary = ", ".join(
+        f"{sale_item.product_name} x{req_qty}" for sale_item, req_qty in matched_items
+    )
+
+    clean_before = {
+        "returned_items": "-",
+        "returned_amount": str(prev_returned_amount),
+        "net_total": str(prev_net_total),
+    }
+    clean_after = {
+        "return_number": return_number,
+        "returned_items": returned_items_summary,
+        "refund_amount": str(refund_amount),
+        "returned_amount": str(sale.returned_amount),
+        "net_total": str(new_net_total),
+        "reason": payload.reason,
+    }
+    record_audit(
+        db,
+        business_id=business_id,
+        user_id=current_user.id,
+        action="PARTIAL_RETURN",
+        entity_type="SALE",
+        entity_id=sale.id,
+        description=f"Retur sebagian transaksi {sale.transaction_number} (No. Retur: {return_number}) — Alasan: {payload.reason}",
+        before_data=clean_before,
+        after_data=clean_after,
+    )
+
+    db.commit()
+    db.refresh(sale)
+    return sale

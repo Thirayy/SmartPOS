@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  ArrowUpRight,
   Ban,
   CalendarDays,
   ChevronLeft,
@@ -13,7 +14,11 @@ import {
   RotateCcw,
   Search,
 } from "lucide-react";
-import type { SaleItemResponse, SaleResponse } from "@/types/sales";
+import type {
+  SaleItemResponse,
+  SaleResponse,
+  SaleReturnResponse,
+} from "@/types/sales";
 import { downloadApiFile, fetchApi, getBusinessId } from "@/lib/api";
 import { formatDateTime } from "@/lib/datetime";
 import { isManagerRole, useSessionRole } from "@/lib/session";
@@ -30,6 +35,8 @@ import {
   PrintTicketModal,
 } from "@/components/pos/PrintTicketModal";
 import { ReceiptCardView } from "@/components/pos/ReceiptCardView";
+import { PartialReturnModal } from "@/components/sales/PartialReturnModal";
+import { ReturnReceiptCard } from "@/components/sales/ReturnReceiptCard";
 
 type FilterState = {
   startDate: string;
@@ -37,6 +44,25 @@ type FilterState = {
   paymentMethod: string;
   status: string;
 };
+
+type SelectedReceiptEntry =
+  | { kind: "SALE"; saleId: number }
+  | { kind: "RETURN"; saleId: number; returnId: number };
+
+type HistoryRow =
+  | {
+      kind: "SALE";
+      key: string;
+      sortTime: number;
+      sale: SaleResponse;
+    }
+  | {
+      kind: "RETURN";
+      key: string;
+      sortTime: number;
+      sale: SaleResponse;
+      saleReturn: SaleReturnResponse;
+    };
 
 interface GroupedReceiptProduct {
   key: string;
@@ -75,6 +101,36 @@ const orderTypeLabels: Record<string, string> = {
   TAKEAWAY: "Takeaway",
   DELIVERY: "Delivery",
 };
+
+function parseSortTime(value?: string | null): number {
+  if (!value) return 0;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+function getSaleReturnInfo(sale: SaleResponse) {
+  const returnedAmount = Number(sale.returned_amount || 0);
+  const hasPartialReturns = returnedAmount > 0 || (sale.returns?.length ?? 0) > 0;
+  const items = sale.items ?? [];
+  const hasReturnableItems =
+    sale.status === "COMPLETED" &&
+    items.some((it) => {
+      const rem =
+        typeof it.remaining_quantity === "number"
+          ? it.remaining_quantity
+          : it.quantity - (it.returned_quantity ?? 0);
+      return rem > 0;
+    });
+  const isFullyReturnedByPartial =
+    sale.status === "COMPLETED" && hasPartialReturns && !hasReturnableItems;
+
+  return {
+    returnedAmount,
+    hasPartialReturns,
+    hasReturnableItems,
+    isFullyReturnedByPartial,
+  };
+}
 
 function groupSaleItems(items: SaleItemResponse[] | undefined): GroupedReceiptProduct[] {
   if (!items || items.length === 0) return [];
@@ -132,7 +188,7 @@ export default function SalesHistoryPage() {
   });
 
   const [salesHistory, setSalesHistory] = useState<SaleResponse[]>([]);
-  const [selectedSale, setSelectedSale] = useState<SaleResponse | null>(null);
+  const [selectedEntry, setSelectedEntry] = useState<SelectedReceiptEntry | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const [historyError, setHistoryError] = useState("");
   const [offset, setOffset] = useState(0);
@@ -142,10 +198,12 @@ export default function SalesHistoryPage() {
   const [filterError, setFilterError] = useState("");
   const [exportingCsv, setExportingCsv] = useState(false);
 
-  const [cancelTarget, setCancelTarget] = useState<{ sale: SaleResponse; mode: "cancel" | "return" } | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<SaleResponse | null>(null);
   const [cancelReason, setCancelReason] = useState("");
   const [cancelError, setCancelError] = useState("");
   const [cancelling, setCancelling] = useState(false);
+
+  const [partialReturnTarget, setPartialReturnTarget] = useState<SaleResponse | null>(null);
   const [successMessage, setSuccessMessage] = useState("");
 
   const [printMode, setPrintMode] = useState<"RECEIPT" | "KITCHEN" | null>(null);
@@ -172,7 +230,9 @@ export default function SalesHistoryPage() {
     if (appliedFilters.startDate) params.set("start_date", appliedFilters.startDate);
     if (appliedFilters.endDate) params.set("end_date", appliedFilters.endDate);
     if (appliedFilters.paymentMethod !== "ALL") params.set("payment_method", appliedFilters.paymentMethod);
-    if (appliedFilters.status !== "ALL") params.set("status", appliedFilters.status);
+    if (appliedFilters.status !== "ALL" && appliedFilters.status !== "RETURNED") {
+      params.set("status", appliedFilters.status);
+    }
     return params.toString();
   }, [appliedFilters, offset]);
 
@@ -196,23 +256,31 @@ export default function SalesHistoryPage() {
           ? new URLSearchParams(window.location.search).get("tx")
           : null;
 
-      setSelectedSale((current) => {
+      setSelectedEntry((current) => {
         if (current) {
-          const updated = list.find((sale) => sale.id === current.id);
-          if (updated) return updated;
+          const matchedSale = list.find((s) => s.id === current.saleId);
+          if (matchedSale) {
+            if (current.kind === "RETURN") {
+              const matchedRet = matchedSale.returns?.find(
+                (r) => r.id === current.returnId
+              );
+              if (matchedRet) return current;
+            }
+            return { kind: "SALE", saleId: matchedSale.id };
+          }
         }
         if (requestedTx) {
           const matchedByTx = list.find(
             (sale) => sale.transaction_number === requestedTx
           );
-          if (matchedByTx) return matchedByTx;
+          if (matchedByTx) return { kind: "SALE", saleId: matchedByTx.id };
         }
-        return list[0] ?? null;
+        return list[0] ? { kind: "SALE", saleId: list[0].id } : null;
       });
     } catch (error) {
       setHistoryError(getErrorMessage(error));
       setSalesHistory([]);
-      setSelectedSale(null);
+      setSelectedEntry(null);
     } finally {
       setLoadingHistory(false);
     }
@@ -223,6 +291,72 @@ export default function SalesHistoryPage() {
       await fetchSalesHistory();
     })();
   }, [fetchSalesHistory]);
+
+  // Gabungkan transaksi normal + setiap catatan retur menjadi baris histori terpisah yang terurut kronologis
+  const historyRows = useMemo<HistoryRow[]>(() => {
+    const rows: HistoryRow[] = [];
+
+    for (const sale of salesHistory) {
+      const returnsList = sale.returns ?? [];
+      const hasReturns = returnsList.length > 0 || Number(sale.returned_amount || 0) > 0;
+
+      if (appliedFilters.status === "RETURNED") {
+        // Hanya tampilkan entri retur & transaksi yang diretur
+        for (const ret of returnsList) {
+          rows.push({
+            kind: "RETURN",
+            key: `RET-${ret.id}`,
+            sortTime: parseSortTime(ret.created_at) || parseSortTime(sale.created_at) + 1,
+            sale,
+            saleReturn: ret,
+          });
+        }
+        if (hasReturns) {
+          rows.push({
+            kind: "SALE",
+            key: `SALE-${sale.id}`,
+            sortTime: parseSortTime(sale.created_at),
+            sale,
+          });
+        }
+        continue;
+      }
+
+      for (const ret of returnsList) {
+        rows.push({
+          kind: "RETURN",
+          key: `RET-${ret.id}`,
+          sortTime: parseSortTime(ret.created_at) || parseSortTime(sale.created_at) + 1,
+          sale,
+          saleReturn: ret,
+        });
+      }
+
+      rows.push({
+        kind: "SALE",
+        key: `SALE-${sale.id}`,
+        sortTime: parseSortTime(sale.created_at),
+        sale,
+      });
+    }
+
+    rows.sort((a, b) => b.sortTime - a.sortTime);
+    return rows;
+  }, [salesHistory, appliedFilters.status]);
+
+  const selectedSale = useMemo(() => {
+    if (!selectedEntry) return null;
+    return salesHistory.find((s) => s.id === selectedEntry.saleId) ?? null;
+  }, [salesHistory, selectedEntry]);
+
+  const selectedReturn = useMemo(() => {
+    if (!selectedEntry || selectedEntry.kind !== "RETURN" || !selectedSale) {
+      return null;
+    }
+    return (
+      selectedSale.returns?.find((r) => r.id === selectedEntry.returnId) ?? null
+    );
+  }, [selectedEntry, selectedSale]);
 
   const groupedReceiptItems = useMemo(
     () => groupSaleItems(selectedSale?.items),
@@ -311,7 +445,7 @@ export default function SalesHistoryPage() {
       if (appliedFilters.paymentMethod !== "ALL") {
         params.set("payment_method", appliedFilters.paymentMethod);
       }
-      if (appliedFilters.status !== "ALL") {
+      if (appliedFilters.status !== "ALL" && appliedFilters.status !== "RETURNED") {
         params.set("status", appliedFilters.status);
       }
       const query = params.toString();
@@ -345,8 +479,8 @@ export default function SalesHistoryPage() {
     setSuccessMessage("");
   };
 
-  const openCancelModal = (sale: SaleResponse, mode: "cancel" | "return") => {
-    setCancelTarget({ sale, mode });
+  const openCancelModal = (sale: SaleResponse) => {
+    setCancelTarget(sale);
     setCancelReason("");
     setCancelError("");
     setSuccessMessage("");
@@ -368,15 +502,12 @@ export default function SalesHistoryPage() {
       if (businessId === null) {
         throw new Error("Sesi login tidak ditemukan. Silakan masuk kembali.");
       }
-      const action = cancelTarget.mode === "cancel" ? "cancel" : "return";
-      await fetchApi(`/businesses/${businessId}/sales/${cancelTarget.sale.id}/${action}`, {
+      await fetchApi(`/businesses/${businessId}/sales/${cancelTarget.id}/cancel`, {
         method: "POST",
         body: JSON.stringify({ reason: cancelReason.trim() }),
       });
       setSuccessMessage(
-        cancelTarget.mode === "cancel"
-          ? `Transaksi ${cancelTarget.sale.transaction_number} dibatalkan dan stok dikembalikan.`
-          : `Retur transaksi ${cancelTarget.sale.transaction_number} tercatat dan stok dikembalikan.`
+        `Transaksi ${cancelTarget.transaction_number} dibatalkan dan stok dikembalikan.`
       );
       setCancelTarget(null);
       await fetchSalesHistory();
@@ -386,6 +517,11 @@ export default function SalesHistoryPage() {
       setCancelling(false);
     }
   };
+
+  const selectedReturnInfo = useMemo(
+    () => (selectedSale ? getSaleReturnInfo(selectedSale) : null),
+    [selectedSale]
+  );
 
   return (
     <div className="space-y-6">
@@ -399,7 +535,7 @@ export default function SalesHistoryPage() {
             Histori transaksi
           </h1>
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Pantau transaksi, cetak struk & tiket dapur, serta proses pembatalan atau retur.
+            Pantau transaksi, cetak struk & tiket dapur, serta proses retur sebagian atau pembatalan.
           </p>
         </div>
 
@@ -490,6 +626,7 @@ export default function SalesHistoryPage() {
               >
                 <option value="ALL">Semua status</option>
                 <option value="COMPLETED">Selesai</option>
+                <option value="RETURNED">Retur</option>
                 <option value="CANCELLED">Dibatalkan</option>
               </select>
             </div>
@@ -512,11 +649,11 @@ export default function SalesHistoryPage() {
       <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-[minmax(0,1fr)_380px]">
         <Card className="min-w-0 overflow-hidden">
           <div className="border-b border-slate-100 p-4 dark:border-slate-800">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Daftar transaksi</h2>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Daftar transaksi & retur</h2>
             <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
               {loadingHistory
                 ? "Memuat transaksi..."
-                : `${salesHistory.length} transaksi ditampilkan${offset > 0 ? ` · mulai data ke-${offset + 1}` : ""}`}
+                : `${historyRows.length} catatan ditampilkan${offset > 0 ? ` · mulai data ke-${offset + 1}` : ""}`}
             </p>
           </div>
 
@@ -528,13 +665,13 @@ export default function SalesHistoryPage() {
             <div className="p-4">
               <ErrorState title="Histori gagal dimuat" message={historyError} onRetry={() => void fetchSalesHistory()} />
             </div>
-          ) : salesHistory.length === 0 ? (
+          ) : historyRows.length === 0 ? (
             <div className="p-4">
               <EmptyState
                 compact
                 icon={Search}
                 title="Belum ada transaksi"
-                description="Transaksi yang sesuai filter akan muncul di sini."
+                description="Transaksi dan catatan retur yang sesuai filter akan muncul di sini."
               />
             </div>
           ) : (
@@ -543,23 +680,103 @@ export default function SalesHistoryPage() {
                 <table className="w-full border-collapse text-left text-sm">
                   <thead>
                     <tr className="border-b border-slate-100 bg-slate-50/60 text-[11px] uppercase tracking-wider text-slate-400 dark:border-slate-800 dark:bg-slate-800/30 dark:text-slate-500">
-                      <th className="px-4 py-3 font-semibold">No. transaksi</th>
+                      <th className="px-4 py-3 font-semibold">No. transaksi / retur</th>
                       <th className="hidden px-4 py-3 font-semibold sm:table-cell">Waktu</th>
-                      <th className="hidden px-4 py-3 font-semibold lg:table-cell">Kasir</th>
+                      <th className="hidden px-4 py-3 font-semibold lg:table-cell">Kasir / Admin</th>
                       <th className="px-4 py-3 font-semibold">Metode</th>
                       <th className="px-4 py-3 font-semibold">Status</th>
-                      <th className="px-4 py-3 text-right font-semibold">Total</th>
+                      <th className="px-4 py-3 text-right font-semibold">Nominal</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {salesHistory.map((sale) => {
-                      const selected = selectedSale?.id === sale.id;
+                    {historyRows.map((row) => {
+                      if (row.kind === "RETURN") {
+                        const { sale, saleReturn } = row;
+                        const isSelected =
+                          selectedEntry?.kind === "RETURN" &&
+                          selectedEntry.returnId === saleReturn.id;
+                        const itemsPreview =
+                          saleReturn.items && saleReturn.items.length > 0
+                            ? saleReturn.items
+                                .map((it) => `${it.product_name} ×${it.quantity}`)
+                                .join(", ")
+                            : "";
+
+                        return (
+                          <tr
+                            key={row.key}
+                            onClick={() =>
+                              setSelectedEntry({
+                                kind: "RETURN",
+                                saleId: sale.id,
+                                returnId: saleReturn.id,
+                              })
+                            }
+                            className={cn(
+                              "cursor-pointer bg-amber-50/35 transition hover:bg-amber-50/80 dark:bg-amber-500/5 dark:hover:bg-amber-500/10",
+                              isSelected && "bg-amber-100/70 dark:bg-amber-500/15"
+                            )}
+                          >
+                            <td className="px-4 py-3">
+                              <div className="flex items-center gap-1.5">
+                                <RotateCcw className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                                <p className="font-mono text-xs font-bold text-amber-800 dark:text-amber-300">
+                                  {saleReturn.return_number}
+                                </p>
+                              </div>
+                              <p className="mt-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                Retur dari{" "}
+                                <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">
+                                  {sale.transaction_number}
+                                </span>
+                              </p>
+                              {itemsPreview ? (
+                                <p className="mt-0.5 line-clamp-1 text-[11px] text-slate-500 dark:text-slate-400">
+                                  {itemsPreview}
+                                </p>
+                              ) : null}
+                              <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500 sm:hidden">
+                                {formatDateTime(saleReturn.created_at)}
+                              </p>
+                            </td>
+                            <td className="hidden px-4 py-3 text-xs text-slate-500 dark:text-slate-400 sm:table-cell">
+                              {formatDateTime(saleReturn.created_at)}
+                            </td>
+                            <td className="hidden px-4 py-3 text-xs text-slate-600 dark:text-slate-300 lg:table-cell">
+                              {saleReturn.created_by_name || `User #${saleReturn.created_by_user_id}`}
+                            </td>
+                            <td className="px-4 py-3">
+                              <Badge tone="slate">
+                                {paymentLabels[sale.payment_method] ?? sale.payment_method}
+                              </Badge>
+                            </td>
+                            <td className="px-4 py-3">
+                              <Badge tone="amber">Retur Sebagian</Badge>
+                            </td>
+                            <td className="px-4 py-3 text-right font-bold text-rose-600 dark:text-rose-400">
+                              -{formatRupiah(saleReturn.refund_amount)}
+                            </td>
+                          </tr>
+                        );
+                      }
+
+                      const { sale } = row;
+                      const selected =
+                        selectedEntry?.kind === "SALE" &&
+                        selectedEntry.saleId === sale.id;
                       const cancelled = sale.status === "CANCELLED";
+                      const retInfo = getSaleReturnInfo(sale);
+                      const netTotal = Math.max(
+                        0,
+                        Number(sale.total_amount || 0) - retInfo.returnedAmount
+                      );
 
                       return (
                         <tr
-                          key={sale.id}
-                          onClick={() => setSelectedSale(sale)}
+                          key={row.key}
+                          onClick={() =>
+                            setSelectedEntry({ kind: "SALE", saleId: sale.id })
+                          }
                           className={cn(
                             "cursor-pointer transition hover:bg-slate-50/70 dark:hover:bg-slate-800/30",
                             selected && "bg-indigo-50/50 dark:bg-indigo-500/5"
@@ -587,17 +804,32 @@ export default function SalesHistoryPage() {
                             <Badge tone="slate">{paymentLabels[sale.payment_method] ?? sale.payment_method}</Badge>
                           </td>
                           <td className="px-4 py-3">
-                            <Badge tone={cancelled ? "rose" : "emerald"}>
-                              {cancelled ? "Dibatalkan" : "Selesai"}
-                            </Badge>
+                            {cancelled ? (
+                              <Badge tone="rose">Dibatalkan</Badge>
+                            ) : retInfo.isFullyReturnedByPartial ? (
+                              <Badge tone="amber">Diretur Penuh</Badge>
+                            ) : retInfo.hasPartialReturns ? (
+                              <Badge tone="amber">Ada Retur</Badge>
+                            ) : (
+                              <Badge tone="emerald">Selesai</Badge>
+                            )}
                           </td>
-                          <td className={cn(
-                            "px-4 py-3 text-right font-bold",
-                            cancelled
-                              ? "text-slate-400 line-through dark:text-slate-500"
-                              : "text-slate-900 dark:text-white"
-                          )}>
-                            {formatRupiah(sale.total_amount)}
+                          <td className="px-4 py-3 text-right">
+                            <span
+                              className={cn(
+                                "font-bold",
+                                cancelled
+                                  ? "text-slate-400 line-through dark:text-slate-500"
+                                  : "text-slate-900 dark:text-white"
+                              )}
+                            >
+                              {formatRupiah(retInfo.hasPartialReturns ? netTotal : sale.total_amount)}
+                            </span>
+                            {!cancelled && retInfo.hasPartialReturns ? (
+                              <p className="mt-0.5 text-[10px] font-medium text-amber-600 dark:text-amber-400">
+                                Awal {formatRupiah(sale.total_amount)}
+                              </p>
+                            ) : null}
                           </td>
                         </tr>
                       );
@@ -635,41 +867,142 @@ export default function SalesHistoryPage() {
 
         <Card className="min-w-0 lg:sticky lg:top-24">
           <div className="border-b border-slate-100 p-4 dark:border-slate-800">
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Detail struk</h2>
+            <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+              {selectedReturn ? "Struk retur barang" : "Detail struk"}
+            </h2>
             <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-              Pilih transaksi untuk melihat rincian atau mencetak.
+              {selectedReturn
+                ? `Catatan pengembalian item dari ${selectedSale?.transaction_number ?? ""}`
+                : "Pilih transaksi atau retur untuk melihat rincian struk."}
             </p>
           </div>
 
-          {selectedSale && printableSelectedSale ? (
+          {selectedSale && selectedReturn ? (
             <div className="p-4">
+              <ReturnReceiptCard
+                businessName={businessMeta.name}
+                businessLocation={businessMeta.location}
+                taxName={businessMeta.taxName}
+                parentSale={selectedSale}
+                saleReturn={selectedReturn}
+                onSelectParentSale={() =>
+                  setSelectedEntry({ kind: "SALE", saleId: selectedSale.id })
+                }
+              />
+            </div>
+          ) : selectedSale && printableSelectedSale && selectedReturnInfo ? (
+            <div className="space-y-4 p-4">
               <ReceiptCardView
                 data={printableSelectedSale}
                 onPrintReceipt={() => setPrintMode("RECEIPT")}
                 onPrintKitchen={() => setPrintMode("KITCHEN")}
+                topBanner={
+                  selectedSale.returns && selectedSale.returns.length > 0 ? (
+                    <div className="mb-3 flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                          Transaksi memiliki retur ({selectedSale.returns.length})
+                        </p>
+                        <p className="truncate font-mono text-[11px] font-bold">
+                          {selectedSale.returns.map((r) => r.return_number).join(", ")}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedEntry({
+                            kind: "RETURN",
+                            saleId: selectedSale.id,
+                            returnId: selectedSale.returns![0].id,
+                          })
+                        }
+                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-amber-300 bg-white px-2.5 py-1.5 text-[11px] font-bold text-amber-900 transition hover:bg-amber-100 dark:border-amber-500/40 dark:bg-slate-900 dark:text-amber-200 dark:hover:bg-slate-800"
+                      >
+                        Struk retur
+                        <ArrowUpRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  ) : null
+                }
                 footerExtra={
                   canCancel && selectedSale.status === "COMPLETED" ? (
-                    <div className="mt-2 grid grid-cols-2 gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => openCancelModal(selectedSale, "return")}
-                      >
-                        <RotateCcw className="h-3.5 w-3.5" />
-                        Retur
-                      </Button>
-                      <Button
-                        variant="danger"
-                        size="sm"
-                        onClick={() => openCancelModal(selectedSale, "cancel")}
-                      >
-                        <Ban className="h-3.5 w-3.5" />
-                        Batalkan
-                      </Button>
+                    <div
+                      className={cn(
+                        "mt-2 grid gap-2",
+                        !selectedReturnInfo.hasPartialReturns && selectedReturnInfo.hasReturnableItems
+                          ? "grid-cols-2"
+                          : "grid-cols-1"
+                      )}
+                    >
+                      {selectedReturnInfo.hasReturnableItems ? (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setSuccessMessage("");
+                            setPartialReturnTarget(selectedSale);
+                          }}
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" />
+                          Retur sebagian
+                        </Button>
+                      ) : null}
+                      {!selectedReturnInfo.hasPartialReturns ? (
+                        <Button
+                          variant="danger"
+                          size="sm"
+                          onClick={() => openCancelModal(selectedSale)}
+                        >
+                          <Ban className="h-3.5 w-3.5" />
+                          Batalkan
+                        </Button>
+                      ) : null}
                     </div>
                   ) : null
                 }
               />
+
+              {selectedSale.returns && selectedSale.returns.length > 0 ? (
+                <div className="space-y-2 rounded-2xl border border-amber-200/90 bg-amber-50/70 p-3 dark:border-amber-500/30 dark:bg-amber-500/10">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
+                      Catatan retur ({selectedSale.returns.length})
+                    </span>
+                    <span className="text-xs font-bold text-amber-900 dark:text-amber-200">
+                      -{formatRupiah(selectedReturnInfo.returnedAmount)}
+                    </span>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {selectedSale.returns.map((ret) => (
+                      <button
+                        key={ret.id}
+                        type="button"
+                        onClick={() =>
+                          setSelectedEntry({
+                            kind: "RETURN",
+                            saleId: selectedSale.id,
+                            returnId: ret.id,
+                          })
+                        }
+                        className="flex w-full items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-white/90 px-3 py-2 text-left text-xs transition hover:bg-amber-50 dark:border-amber-500/20 dark:bg-slate-900/70 dark:hover:bg-slate-800"
+                      >
+                        <div className="min-w-0">
+                          <p className="font-mono text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                            {ret.return_number}
+                          </p>
+                          <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">
+                            {ret.items?.map((i) => `${i.product_name} ×${i.quantity}`).join(", ")}
+                          </p>
+                        </div>
+                        <span className="shrink-0 font-bold text-rose-600 dark:text-rose-400">
+                          -{formatRupiah(ret.refund_amount)}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="p-4">
@@ -677,7 +1010,7 @@ export default function SalesHistoryPage() {
                 compact
                 icon={History}
                 title="Belum ada transaksi dipilih"
-                description="Klik salah satu baris transaksi untuk melihat rincian struk."
+                description="Klik salah satu baris transaksi atau retur untuk melihat rincian struk."
               />
             </div>
           )}
@@ -687,10 +1020,10 @@ export default function SalesHistoryPage() {
       <Modal
         open={cancelTarget !== null}
         onClose={() => !cancelling && setCancelTarget(null)}
-        title={cancelTarget?.mode === "return" ? "Retur transaksi" : "Batalkan transaksi"}
+        title="Batalkan transaksi"
         description={
           cancelTarget
-            ? `${cancelTarget.sale.transaction_number} · ${formatRupiah(cancelTarget.sale.total_amount)}. Stok produk akan dikembalikan otomatis.`
+            ? `${cancelTarget.transaction_number} · ${formatRupiah(cancelTarget.total_amount)}. Stok seluruh produk akan dikembalikan otomatis.`
             : undefined
         }
         footer={
@@ -704,7 +1037,7 @@ export default function SalesHistoryPage() {
               variant="danger"
               loading={cancelling}
             >
-              {cancelTarget?.mode === "return" ? "Proses retur" : "Batalkan transaksi"}
+              Batalkan transaksi
             </Button>
           </>
         }
@@ -714,7 +1047,7 @@ export default function SalesHistoryPage() {
           {cancelError ? <ErrorState compact title="Transaksi belum diproses" message={cancelError} /> : null}
           <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
             <CalendarDays className="mb-1 h-3.5 w-3.5" />
-            Pembatalan dan retur sama-sama menandai transaksi sebagai dibatalkan serta mengembalikan stok. Tindakan ini tercatat di audit log.
+            Pembatalan menandai transaksi sebagai dibatalkan secara penuh serta mengembalikan seluruh stok produk dan tercatat di audit log.
           </div>
           <div>
             <label htmlFor="cancel-reason" className={labelClass}>Alasan</label>
@@ -726,12 +1059,42 @@ export default function SalesHistoryPage() {
               autoFocus
               value={cancelReason}
               onChange={(event) => setCancelReason(event.target.value)}
-              placeholder="Contoh: salah input / pelanggan membatalkan pesanan"
+              placeholder="Contoh: salah input / pelanggan membatalkan seluruh pesanan"
               className="w-full resize-none rounded-xl border border-slate-200 bg-slate-50 px-3 py-2.5 text-sm text-slate-900 outline-none transition placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:ring-2 focus:ring-indigo-500/20 dark:border-slate-800 dark:bg-slate-950/40 dark:text-white dark:placeholder:text-slate-500 dark:focus:border-indigo-500 dark:focus:bg-slate-950"
             />
           </div>
         </form>
       </Modal>
+
+      {businessId !== null && partialReturnTarget !== null ? (
+        <PartialReturnModal
+          key={`partial-return-${partialReturnTarget.id}`}
+          businessId={businessId}
+          sale={partialReturnTarget}
+          taxName={businessMeta.taxName}
+          onClose={() => setPartialReturnTarget(null)}
+          onSuccess={(updatedSale) => {
+            setPartialReturnTarget(null);
+            const newestReturn =
+              updatedSale.returns && updatedSale.returns.length > 0
+                ? updatedSale.returns[updatedSale.returns.length - 1]
+                : null;
+            if (newestReturn) {
+              setSelectedEntry({
+                kind: "RETURN",
+                saleId: updatedSale.id,
+                returnId: newestReturn.id,
+              });
+            } else {
+              setSelectedEntry({ kind: "SALE", saleId: updatedSale.id });
+            }
+            setSuccessMessage(
+              `Retur sebagian ${newestReturn ? `(${newestReturn.return_number}) ` : ""}dari ${updatedSale.transaction_number} berhasil dicatat dan stok produk telah dikembalikan.`
+            );
+            void fetchSalesHistory();
+          }}
+        />
+      ) : null}
 
       {printMode && printableSelectedSale && (
         <PrintTicketModal

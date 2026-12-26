@@ -6,7 +6,6 @@ import { usePathname, useRouter } from "next/navigation";
 import {
   AlertTriangle,
   Bot,
-  Boxes,
   ChevronUp,
   Clock,
   History,
@@ -43,7 +42,6 @@ const navItems: NavItem[] = [
   { name: "Penjualan", shortName: "Penjualan", href: "/dashboard/sales", icon: History, section: "operasional" },
   { name: "Shift", shortName: "Shift", href: "/dashboard/shifts", icon: Clock, section: "operasional" },
   { name: "Produk & Stok", shortName: "Produk", href: "/dashboard/products", icon: Package, section: "inventaris" },
-  { name: "Bahan Baku", shortName: "Bahan", href: "/dashboard/ingredients", icon: Boxes, roles: ["OWNER", "MANAGER"], section: "inventaris" },
   { name: "Pengeluaran", shortName: "Biaya", href: "/dashboard/expenses", icon: Wallet, roles: ["OWNER", "MANAGER"], section: "manajemen" },
   { name: "Anggota Tim", shortName: "Tim", href: "/dashboard/members", icon: Users, roles: ["OWNER", "MANAGER"], section: "manajemen" },
   { name: "Audit Log", shortName: "Audit", href: "/dashboard/audit", icon: ScrollText, roles: ["OWNER", "MANAGER"], section: "manajemen" },

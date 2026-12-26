@@ -19,7 +19,6 @@ from app.shifts.router import router as shifts_router
 from app.businesses.models import Business
 from app.members.models import ROLE_OWNER, BusinessMember
 from app.products.options_router import router as product_options_router
-from app.ingredients.router import recipe_router as product_recipe_router, router as ingredients_router
 
 def _backfill_owner_memberships() -> None:
     with SessionLocal() as db:
@@ -73,8 +72,6 @@ for router in (
     members_router,
     products_router,
     product_options_router,
-    product_recipe_router,
-    ingredients_router,
     expenses_router,
     reports_router,
     ai_router,

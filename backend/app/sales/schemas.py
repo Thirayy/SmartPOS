@@ -80,6 +80,8 @@ class SaleItemResponse(BaseModel):
     product_id: int
     product_name: str
     quantity: int
+    returned_quantity: int = 0
+    remaining_quantity: int = 0
     base_unit_price: Optional[Decimal] = None
     unit_selling_price: Decimal
     unit_cost_price: Decimal
@@ -103,6 +105,57 @@ class SaleCancelRequest(BaseModel):
         return normalized
 
 
+class PartialReturnItemRequest(BaseModel):
+    sale_item_id: int
+    quantity: int = Field(gt=0)
+
+
+class PartialReturnRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=500)
+    items: List[PartialReturnItemRequest] = Field(min_length=1)
+
+    @field_validator("reason")
+    @classmethod
+    def normalize_reason(cls, value: str) -> str:
+        normalized = value.strip()
+        if len(normalized) < 3:
+            raise ValueError("Alasan minimal 3 karakter")
+        return normalized
+
+
+class SaleReturnItemResponse(BaseModel):
+    id: int
+    sale_item_id: int
+    product_id: int
+    product_name: str
+    quantity: int
+    unit_selling_price: Decimal
+    unit_cost_price: Decimal
+    subtotal: Decimal
+
+    class Config:
+        from_attributes = True
+
+
+class SaleReturnResponse(BaseModel):
+    id: int
+    sale_id: int
+    return_number: str
+    returned_subtotal: Decimal
+    refunded_discount: Decimal
+    refunded_tax: Decimal
+    refund_amount: Decimal
+    refunded_cost: Decimal
+    reason: str
+    created_by_user_id: int
+    created_by_name: Optional[str] = None
+    created_at: Optional[datetime] = None
+    items: List[SaleReturnItemResponse] = []
+
+    class Config:
+        from_attributes = True
+
+
 class SaleResponse(BaseModel):
     id: int
     business_id: int
@@ -115,6 +168,7 @@ class SaleResponse(BaseModel):
     total_amount: Decimal
     total_cost: Decimal
     discount: Decimal
+    returned_amount: Decimal = Decimal("0.00")
     payment_method: str
     amount_received: Decimal
     change_amount: Decimal
@@ -126,6 +180,7 @@ class SaleResponse(BaseModel):
     cancel_reason: Optional[str] = None
     created_at: Optional[datetime] = None
     items: List[SaleItemResponse] = []
+    returns: List[SaleReturnResponse] = []
 
     class Config:
         from_attributes = True
