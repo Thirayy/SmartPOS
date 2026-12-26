@@ -22,6 +22,7 @@ from app.businesses.models import Business
 from app.core.dates import utc_naive_bounds
 from app.core.database import get_db
 from app.members.models import ROLE_CASHIER
+from app.ingredients.models import Ingredient, IngredientMovement, ProductRecipeItem
 from app.products.models import InventoryMovement, Product, ProductOptionGroup, ProductOptionItem
 from app.sales.models import Sale, SaleItem, SaleItemOption
 from app.sales.schemas import (
@@ -160,6 +161,56 @@ def checkout(
                         f"(Sisa: {product.stock})"
                     ),
                 )
+
+        recipe_rows = (
+            db.query(ProductRecipeItem)
+            .filter(
+                ProductRecipeItem.product_id.in_(product_ids),
+                ProductRecipeItem.business_id == business_id,
+            )
+            .all()
+        )
+        required_ingredients: dict[int, Decimal] = {}
+        for recipe_row in recipe_rows:
+            needed = Decimal(str(recipe_row.quantity_required)) * Decimal(
+                total_quantities[recipe_row.product_id]
+            )
+            required_ingredients[recipe_row.ingredient_id] = (
+                required_ingredients.get(recipe_row.ingredient_id, Decimal("0.000"))
+                + needed
+            )
+
+        ingredients_by_id: dict[int, Ingredient] = {}
+        if required_ingredients:
+            ingredient_ids = sorted(required_ingredients)
+            locked_ingredients = (
+                db.query(Ingredient)
+                .filter(
+                    Ingredient.id.in_(ingredient_ids),
+                    Ingredient.business_id == business_id,
+                )
+                .order_by(Ingredient.id)
+                .with_for_update()
+                .all()
+            )
+            ingredients_by_id = {ing.id: ing for ing in locked_ingredients}
+            for ing_id in ingredient_ids:
+                ing = ingredients_by_id.get(ing_id)
+                if ing is None or not ing.is_active:
+                    raise HTTPException(
+                        status_code=400,
+                        detail="Bahan baku pada resep produk tidak ditemukan atau sudah tidak aktif",
+                    )
+                needed_qty = required_ingredients[ing_id]
+                available_qty = Decimal(str(ing.current_stock))
+                if available_qty < needed_qty:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=(
+                            f"Stok bahan baku '{ing.name}' tidak mencukupi "
+                            f"(Butuh: {needed_qty} {ing.unit}, Sisa: {available_qty} {ing.unit})"
+                        ),
+                    )
 
         option_groups = (
             db.query(ProductOptionGroup)
@@ -337,6 +388,23 @@ def checkout(
                 )
             )
 
+        for ing_id in sorted(required_ingredients):
+            ing = ingredients_by_id[ing_id]
+            deducted_ing_qty = required_ingredients[ing_id]
+            ing.current_stock = Decimal(str(ing.current_stock)) - deducted_ing_qty
+            db.add(
+                IngredientMovement(
+                    ingredient_id=ing.id,
+                    business_id=business_id,
+                    movement_type="SALE_DEDUCT",
+                    quantity=deducted_ing_qty,
+                    unit_cost_snapshot=ing.unit_cost,
+                    reference_sale_id=new_sale.id,
+                    user_id=current_user.id,
+                    reason=f"POS Sale {transaction_number}",
+                )
+            )
+
         record_audit(
             db,
             business_id=business_id,
@@ -490,6 +558,47 @@ def _cancel_or_return_sale(
                 reason=f"{action.title()} {sale.transaction_number}: {payload.reason}",
             )
         )
+
+    deducted_ing_movements = (
+        db.query(IngredientMovement)
+        .filter(
+            IngredientMovement.reference_sale_id == sale.id,
+            IngredientMovement.business_id == business_id,
+            IngredientMovement.movement_type == "SALE_DEDUCT",
+        )
+        .all()
+    )
+    if deducted_ing_movements:
+        restore_ing_ids = sorted({m.ingredient_id for m in deducted_ing_movements})
+        locked_restore_ings = (
+            db.query(Ingredient)
+            .filter(
+                Ingredient.id.in_(restore_ing_ids),
+                Ingredient.business_id == business_id,
+            )
+            .order_by(Ingredient.id)
+            .with_for_update()
+            .all()
+        )
+        restore_ings_by_id = {ing.id: ing for ing in locked_restore_ings}
+        for mov in deducted_ing_movements:
+            ing = restore_ings_by_id.get(mov.ingredient_id)
+            if ing is None:
+                continue
+            restore_qty = Decimal(str(mov.quantity))
+            ing.current_stock = Decimal(str(ing.current_stock)) + restore_qty
+            db.add(
+                IngredientMovement(
+                    ingredient_id=ing.id,
+                    business_id=business_id,
+                    movement_type="SALE_RETURN",
+                    quantity=restore_qty,
+                    unit_cost_snapshot=mov.unit_cost_snapshot,
+                    reference_sale_id=sale.id,
+                    user_id=current_user.id,
+                    reason=f"{action.title()} {sale.transaction_number}: {payload.reason}",
+                )
+            )
 
     sale.status = "CANCELLED"
     sale.cancelled_at = datetime.utcnow()

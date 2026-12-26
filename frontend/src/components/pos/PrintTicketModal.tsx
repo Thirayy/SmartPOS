@@ -1,8 +1,29 @@
 "use client";
 
 import React, { useState } from "react";
-import { Printer, Receipt, ChefHat, X } from "lucide-react";
+import {
+  Printer,
+  Receipt,
+  ChefHat,
+  X,
+  Usb,
+  Bluetooth,
+  Globe,
+  CheckCircle2,
+  AlertCircle,
+} from "lucide-react";
 import { formatDateTime } from "@/lib/datetime";
+import {
+  buildEscPosPayload,
+  isWebBluetoothSupported,
+  isWebSerialSupported,
+  loadPrinterSettings,
+  PrinterTransportMode,
+  savePrinterSettings,
+  sendEscPosViaBluetooth,
+  sendEscPosViaSerial,
+  ThermalPaperWidth,
+} from "@/lib/escpos";
 
 export interface PrintableOptionLine {
   label: string;
@@ -69,10 +90,46 @@ function formatRp(amount: number): string {
   return `Rp${Math.round(amount).toLocaleString("id-ID")}`;
 }
 
+export function triggerBrowserThermalPrint(
+  data: PrintableTicketData,
+  mode: "RECEIPT" | "KITCHEN",
+  paperWidth: ThermalPaperWidth
+): void {
+  const html = buildThermalPrintHtml(data, mode, paperWidth);
+  const iframe = document.createElement("iframe");
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.style.border = "0";
+  document.body.appendChild(iframe);
+
+  const doc = iframe.contentWindow?.document;
+  if (!doc || !iframe.contentWindow) {
+    document.body.removeChild(iframe);
+    return;
+  }
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  setTimeout(() => {
+    iframe.contentWindow?.focus();
+    iframe.contentWindow?.print();
+    setTimeout(() => {
+      if (document.body.contains(iframe)) {
+        document.body.removeChild(iframe);
+      }
+    }, 1500);
+  }, 150);
+}
+
 function buildThermalPrintHtml(
   data: PrintableTicketData,
   mode: "RECEIPT" | "KITCHEN",
-  paperWidth: "58mm" | "80mm"
+  paperWidth: ThermalPaperWidth
 ): string {
   const orderLabel = ORDER_LABELS[data.orderType] || data.orderType || "DINE-IN";
   const tableSuffix = data.tableNumber ? ` · MEJA ${data.tableNumber}` : "";
@@ -261,9 +318,19 @@ export function PrintTicketModal({
   onClose,
 }: PrintTicketModalProps) {
   const [mode, setMode] = useState<"RECEIPT" | "KITCHEN">(initialMode);
-  const [paperWidth, setPaperWidth] = useState<"58mm" | "80mm">("58mm");
+  const [settings, setSettings] = useState(() => loadPrinterSettings());
+  const [printing, setPrinting] = useState(false);
+  const [statusNotice, setStatusNotice] = useState<{ ok: boolean; text: string } | null>(null);
 
   if (!data) return null;
+
+  const updateSettings = (patch: Partial<typeof settings>) => {
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      savePrinterSettings(next);
+      return next;
+    });
+  };
 
   const orderLabel = ORDER_LABELS[data.orderType] || data.orderType || "DINE-IN";
   const tableSuffix = data.tableNumber ? ` · MEJA ${data.tableNumber}` : "";
@@ -271,37 +338,59 @@ export function PrintTicketModal({
     ? formatDateTime(data.createdAt)
     : formatDateTime(new Date().toISOString());
 
-  const handleTriggerPrint = () => {
-    const html = buildThermalPrintHtml(data, mode, paperWidth);
-    const iframe = document.createElement("iframe");
-    iframe.style.position = "fixed";
-    iframe.style.right = "0";
-    iframe.style.bottom = "0";
-    iframe.style.width = "0";
-    iframe.style.height = "0";
-    iframe.style.border = "0";
-    document.body.appendChild(iframe);
+  const handleTriggerPrint = async () => {
+    setStatusNotice(null);
 
-    const doc = iframe.contentWindow?.document;
-    if (!doc || !iframe.contentWindow) {
-      document.body.removeChild(iframe);
+    if (settings.mode === "BROWSER") {
+      triggerBrowserThermalPrint(data, mode, settings.paperWidth);
       return;
     }
 
-    doc.open();
-    doc.write(html);
-    doc.close();
-
-    setTimeout(() => {
-      iframe.contentWindow?.focus();
-      iframe.contentWindow?.print();
-      setTimeout(() => {
-        if (document.body.contains(iframe)) {
-          document.body.removeChild(iframe);
-        }
-      }, 1500);
-    }, 150);
+    setPrinting(true);
+    try {
+      const payload = buildEscPosPayload(
+        data,
+        mode,
+        settings.paperWidth,
+        mode === "RECEIPT" && settings.openDrawer
+      );
+      if (settings.mode === "SERIAL") {
+        await sendEscPosViaSerial(payload, settings.baudRate);
+      } else {
+        await sendEscPosViaBluetooth(payload);
+      }
+      setStatusNotice({
+        ok: true,
+        text: `Berhasil dikirim ke printer ESC/POS (${settings.mode}).`,
+      });
+    } catch (err: unknown) {
+      setStatusNotice({
+        ok: false,
+        text:
+          err instanceof Error
+            ? err.message
+            : "Gagal mengirim perintah ESC/POS ke printer.",
+      });
+    } finally {
+      setPrinting(false);
+    }
   };
+
+  const transportOptions: {
+    value: PrinterTransportMode;
+    label: string;
+    Icon: React.ComponentType<{ className?: string }>;
+    supported: boolean;
+  }[] = [
+    { value: "BROWSER", label: "Browser", Icon: Globe, supported: true },
+    { value: "SERIAL", label: "USB Serial", Icon: Usb, supported: isWebSerialSupported() },
+    {
+      value: "BLUETOOTH",
+      label: "Bluetooth",
+      Icon: Bluetooth,
+      supported: isWebBluetoothSupported(),
+    },
+  ];
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 backdrop-blur-xs sm:items-center sm:p-4">
@@ -351,6 +440,33 @@ export function PrintTicketModal({
             </button>
           </div>
 
+          {/* Transport Mode (Browser vs Direct ESC/POS) */}
+          <div className="space-y-1">
+            <span className="block text-[11px] font-semibold text-[#5C6B66]">
+              Metode Koneksi Printer:
+            </span>
+            <div className="grid grid-cols-3 gap-1.5">
+              {transportOptions.map(({ value, label, Icon, supported }) => (
+                <button
+                  key={value}
+                  type="button"
+                  onClick={() => {
+                    setStatusNotice(null);
+                    updateSettings({ mode: value });
+                  }}
+                  className={`flex items-center justify-center gap-1 rounded-lg py-1.5 text-[11px] font-bold transition ${
+                    settings.mode === value
+                      ? "bg-[#1C2522] text-white"
+                      : "border border-[#1C2522]/15 bg-white text-[#5C6B66] hover:text-[#1C2522]"
+                  } ${!supported ? "opacity-60" : ""}`}
+                >
+                  <Icon className="h-3 w-3" />
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="flex items-center justify-between text-xs">
             <span className="font-semibold text-[#5C6B66]">Ukuran Kertas Termal:</span>
             <div className="flex gap-1.5">
@@ -358,9 +474,9 @@ export function PrintTicketModal({
                 <button
                   key={w}
                   type="button"
-                  onClick={() => setPaperWidth(w)}
+                  onClick={() => updateSettings({ paperWidth: w })}
                   className={`rounded-lg px-3 py-1 text-[11px] font-extrabold transition ${
-                    paperWidth === w
+                    settings.paperWidth === w
                       ? "bg-[#1C2522] text-white"
                       : "border border-[#1C2522]/15 bg-white text-[#5C6B66]"
                   }`}
@@ -370,12 +486,59 @@ export function PrintTicketModal({
               ))}
             </div>
           </div>
+
+          {settings.mode !== "BROWSER" && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+              <label className="inline-flex cursor-pointer items-center gap-1.5 font-semibold text-[#1C2522]">
+                <input
+                  type="checkbox"
+                  checked={settings.openDrawer}
+                  onChange={(e) => updateSettings({ openDrawer: e.target.checked })}
+                  className="rounded border-slate-300 text-[#28665A] focus:ring-[#28665A]"
+                />
+                Buka laci kasir (Cash Drawer)
+              </label>
+
+              {settings.mode === "SERIAL" && (
+                <select
+                  aria-label="Baud rate printer"
+                  value={settings.baudRate}
+                  onChange={(e) =>
+                    updateSettings({
+                      baudRate: Number(e.target.value) === 115200 ? 115200 : 9600,
+                    })
+                  }
+                  className="rounded-lg border border-[#1C2522]/15 bg-white px-2 py-0.5 text-[11px] font-bold text-[#1C2522]"
+                >
+                  <option value={9600}>9600 bps</option>
+                  <option value={115200}>115200 bps</option>
+                </select>
+              )}
+            </div>
+          )}
         </div>
 
         <div className="flex-1 overflow-y-auto p-4 sm:p-5">
+          {statusNotice && (
+            <div
+              className={`mb-3 flex items-start gap-2 rounded-xl border p-2.5 text-xs font-semibold ${
+                statusNotice.ok
+                  ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                  : "border-rose-200 bg-rose-50 text-rose-700"
+              }`}
+            >
+              {statusNotice.ok ? (
+                <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+              ) : (
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+              )}
+              <span>{statusNotice.text}</span>
+            </div>
+          )}
+
           <div
             className={`mx-auto w-full rounded-lg border border-stone-300 bg-white p-3.5 font-mono text-black shadow-sm transition-all ${
-              paperWidth === "58mm"
+              settings.paperWidth === "58mm"
                 ? "max-w-[232px] text-[10.5px]"
                 : "max-w-[312px] text-xs"
             }`}
@@ -520,11 +683,14 @@ export function PrintTicketModal({
         <div className="border-t border-[#1C2522]/10 bg-white px-5 py-4">
           <button
             type="button"
-            onClick={handleTriggerPrint}
-            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#28665A] py-3 text-xs font-extrabold text-white shadow-sm hover:bg-[#205248] sm:text-sm"
+            disabled={printing}
+            onClick={() => void handleTriggerPrint()}
+            className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#28665A] py-3 text-xs font-extrabold text-white shadow-sm hover:bg-[#205248] disabled:opacity-50 sm:text-sm"
           >
             <Printer className="h-4 w-4" />
-            Cetak {mode === "KITCHEN" ? "Tiket Dapur" : "Struk"} ({paperWidth})
+            {printing
+              ? "Mengirim ke printer..."
+              : `Cetak ${mode === "KITCHEN" ? "Tiket Dapur" : "Struk"} (${settings.paperWidth})`}
           </button>
         </div>
       </div>

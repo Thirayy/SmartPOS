@@ -27,8 +27,15 @@ import {
 import {
   PrintableTicketData,
   PrintTicketModal,
+  triggerBrowserThermalPrint,
 } from "@/components/pos/PrintTicketModal";
 import { ReceiptCardView } from "@/components/pos/ReceiptCardView";
+import {
+  buildEscPosPayload,
+  loadPrinterSettings,
+  sendEscPosViaBluetooth,
+  sendEscPosViaSerial,
+} from "@/lib/escpos";
 
 interface Product {
   id: number;
@@ -471,6 +478,25 @@ export default function PosPage() {
       setLastReceiptData(printableData);
       setReceiptModalOpen(true);
 
+      const printerPrefs = loadPrinterSettings();
+      if (printerPrefs.autoPrintReceipt) {
+        if (printerPrefs.mode === "BROWSER") {
+          triggerBrowserThermalPrint(printableData, "RECEIPT", printerPrefs.paperWidth);
+        } else {
+          const escPayload = buildEscPosPayload(
+            printableData,
+            "RECEIPT",
+            printerPrefs.paperWidth,
+            printerPrefs.openDrawer
+          );
+          if (printerPrefs.mode === "SERIAL") {
+            void sendEscPosViaSerial(escPayload, printerPrefs.baudRate).catch(console.error);
+          } else {
+            void sendEscPosViaBluetooth(escPayload).catch(console.error);
+          }
+        }
+      }
+
       setCart([]);
       setTableNumber("");
       setAmountReceived("");
@@ -787,15 +813,15 @@ export default function PosPage() {
       <div className="grid gap-6 lg:grid-cols-[1.85fr_1fr]">
         <div className="space-y-4">
           <div className="gnome-glass flex items-center gap-2.5 rounded-2xl px-4 py-2.5">
-            <Search className="h-4 w-4 text-[#5C6B66]" />
-            <input
-              type="text"
-              placeholder="Cari nama produk atau scan SKU..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full bg-transparent text-sm text-[#1C2522] placeholder-[#5C6B66] focus:outline-none"
-            />
-          </div>
+         <Search className="h-4 w-4 text-[#5C6B66]" />
+         <input
+           type="text"
+           placeholder="Cari nama produk atau SKU..."
+           value={search}
+           onChange={(e) => setSearch(e.target.value)}
+           className="w-full bg-transparent text-sm text-[#1C2522] placeholder-[#5C6B66] focus:outline-none"
+         />
+       </div>
 
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4">
             {filteredProducts.map((product) => {

@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowUpDown,
   Ban,
+  ChefHat,
   Package,
   Pencil,
   Plus,
@@ -21,6 +22,7 @@ import { Modal } from "@/components/ui/modal";
 import { Skeleton } from "@/components/ui/skeleton";
 import { EmptyState, ErrorState } from "@/components/ui/states";
 import { ProductOptionsModal } from "@/components/products/ProductOptionsModal";
+import { ProductRecipeModal } from "@/components/products/ProductRecipeModal";
 import {
   cn,
   formatNumber,
@@ -127,6 +129,7 @@ export default function ProductsPage() {
   const [deleteSaving, setDeleteSaving] = useState(false);
 
   const [managingOptions, setManagingOptions] = useState<Product | null>(null);
+  const [managingRecipe, setManagingRecipe] = useState<Product | null>(null);
 
   const loadProducts = useCallback(async () => {
     setLoading(true);
@@ -547,7 +550,7 @@ export default function ProductsPage() {
                       </div>
 
                       {canManage ? (
-                        <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-4">
+                        <div className="mt-3 grid grid-cols-2 gap-1.5 sm:grid-cols-5">
                           <button
                             type="button"
                             onClick={() => openEdit(product)}
@@ -565,6 +568,15 @@ export default function ProductsPage() {
                           >
                             <SlidersHorizontal className="h-3.5 w-3.5" />
                             Varian
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setManagingRecipe(product)}
+                            aria-label={`Atur resep ${product.name}`}
+                            className="flex h-9 items-center justify-center gap-1 rounded-lg border border-slate-200 text-[11px] font-semibold text-slate-500 transition hover:bg-indigo-50 hover:text-indigo-600 active:scale-95 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-300"
+                          >
+                            <ChefHat className="h-3.5 w-3.5" />
+                            Resep
                           </button>
                           <button
                             type="button"
@@ -686,6 +698,15 @@ export default function ProductsPage() {
                               className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-emerald-50 hover:text-emerald-600 active:scale-95 dark:hover:bg-emerald-500/10 dark:hover:text-emerald-300"
                             >
                               <SlidersHorizontal className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setManagingRecipe(product)}
+                              aria-label={`Atur resep ${product.name}`}
+                              title="Resep bahan baku"
+                              className="flex h-9 w-9 items-center justify-center rounded-lg text-slate-400 transition hover:bg-indigo-50 hover:text-indigo-600 active:scale-95 dark:hover:bg-indigo-500/10 dark:hover:text-indigo-300"
+                            >
+                              <ChefHat className="h-3.5 w-3.5" />
                             </button>
                             <button
                               type="button"
@@ -1020,6 +1041,15 @@ export default function ProductsPage() {
           businessId={businessId}
           product={managingOptions}
           onClose={() => setManagingOptions(null)}
+        />
+      ) : null}
+
+      {businessId !== null && managingRecipe !== null ? (
+        <ProductRecipeModal
+          key={`recipe-${managingRecipe.id}`}
+          businessId={businessId}
+          product={managingRecipe}
+          onClose={() => setManagingRecipe(null)}
         />
       ) : null}
     </div>
