@@ -308,7 +308,7 @@ def print_summary(db, business: Business) -> None:
     print("  1. Jalankan backend : cd backend && ../venv/bin/uvicorn app.main:app --reload")
     print("  2. Jalankan frontend: cd frontend && npm run dev")
     print("  3. Buka http://localhost:3000/auth/login lalu masuk dengan akun di atas.")
-    print("  4. Ikuti docs/DEMO.md.\n")
+    print("  4. Ikuti docs/DOCUMENTATION.md (Bagian 2).\n")
 
 
 def main() -> int:
