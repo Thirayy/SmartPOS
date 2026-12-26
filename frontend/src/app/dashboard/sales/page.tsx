@@ -6,6 +6,7 @@ import {
   CalendarDays,
   ChevronLeft,
   ChevronRight,
+  Download,
   Filter,
   History,
   RefreshCw,
@@ -13,9 +14,10 @@ import {
   Search,
 } from "lucide-react";
 import type { SaleItemResponse, SaleResponse } from "@/types/sales";
-import { fetchApi, getBusinessId } from "@/lib/api";
+import { downloadApiFile, fetchApi, getBusinessId } from "@/lib/api";
 import { formatDateTime } from "@/lib/datetime";
 import { isManagerRole, useSessionRole } from "@/lib/session";
+import { PeriodPresetBar } from "@/components/reports/PeriodPresetBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -138,6 +140,7 @@ export default function SalesHistoryPage() {
   const [filters, setFilters] = useState<FilterState>(emptyFilters);
   const [appliedFilters, setAppliedFilters] = useState<FilterState>(emptyFilters);
   const [filterError, setFilterError] = useState("");
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   const [cancelTarget, setCancelTarget] = useState<{ sale: SaleResponse; mode: "cancel" | "return" } | null>(null);
   const [cancelReason, setCancelReason] = useState("");
@@ -288,6 +291,41 @@ export default function SalesHistoryPage() {
     };
   }, [selectedSale, groupedReceiptItems, businessMeta]);
 
+  const applyPresetRange = (startDate: string, endDate: string) => {
+    const nextFilters = { ...filters, startDate, endDate };
+    setFilters(nextFilters);
+    setAppliedFilters(nextFilters);
+    setFilterError("");
+    setOffset(0);
+    setSuccessMessage("");
+  };
+
+  const handleExportSalesCsv = async () => {
+    if (businessId === null) return;
+    setExportingCsv(true);
+    setFilterError("");
+    try {
+      const params = new URLSearchParams();
+      if (appliedFilters.startDate) params.set("start_date", appliedFilters.startDate);
+      if (appliedFilters.endDate) params.set("end_date", appliedFilters.endDate);
+      if (appliedFilters.paymentMethod !== "ALL") {
+        params.set("payment_method", appliedFilters.paymentMethod);
+      }
+      if (appliedFilters.status !== "ALL") {
+        params.set("status", appliedFilters.status);
+      }
+      const query = params.toString();
+      await downloadApiFile(
+        `/businesses/${businessId}/reports/export/sales.csv${query ? `?${query}` : ""}`,
+        "laporan-penjualan.csv"
+      );
+    } catch (err) {
+      setFilterError(getErrorMessage(err));
+    } finally {
+      setExportingCsv(false);
+    }
+  };
+
   const applyFilters = () => {
     if (filters.startDate && filters.endDate && filters.startDate > filters.endDate) {
       setFilterError("Tanggal mulai tidak boleh setelah tanggal akhir.");
@@ -365,14 +403,26 @@ export default function SalesHistoryPage() {
           </p>
         </div>
 
-        <Button
-          variant="outline"
-          onClick={() => void fetchSalesHistory()}
-          disabled={loadingHistory}
-        >
-          <RefreshCw className={cn("h-4 w-4", loadingHistory && "animate-spin")} />
-          Muat ulang
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          {canCancel ? (
+            <Button
+              variant="outline"
+              loading={exportingCsv}
+              onClick={() => void handleExportSalesCsv()}
+            >
+              <Download className="h-4 w-4" />
+              Ekspor CSV
+            </Button>
+          ) : null}
+          <Button
+            variant="outline"
+            onClick={() => void fetchSalesHistory()}
+            disabled={loadingHistory}
+          >
+            <RefreshCw className={cn("h-4 w-4", loadingHistory && "animate-spin")} />
+            Muat ulang
+          </Button>
+        </div>
       </div>
 
       {successMessage ? (
@@ -382,8 +432,13 @@ export default function SalesHistoryPage() {
         </div>
       ) : null}
 
-      <Card className="p-4 sm:p-5">
-        <div className="flex flex-col gap-3 xl:flex-row xl:items-end xl:justify-between">
+      <Card className="space-y-3 p-4 sm:p-5">
+        <PeriodPresetBar
+          activeStartDate={appliedFilters.startDate}
+          activeEndDate={appliedFilters.endDate}
+          onSelectRange={applyPresetRange}
+        />
+        <div className="flex flex-col gap-3 border-t border-slate-100 pt-3 dark:border-slate-800 xl:flex-row xl:items-end xl:justify-between">
           <div className="grid flex-1 grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label htmlFor="sales-start" className={labelClass}>Dari tanggal</label>

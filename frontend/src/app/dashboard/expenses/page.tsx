@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Filter, Pencil, Receipt, Trash2, Wallet } from "lucide-react";
-import { fetchApi, getBusinessId } from "@/lib/api";
+import { CheckCircle2, Download, Filter, Pencil, Receipt, Trash2, Wallet } from "lucide-react";
+import { downloadApiFile, fetchApi, getBusinessId } from "@/lib/api";
 import { useTodayISO } from "@/lib/use-today";
+import { PeriodPresetBar } from "@/components/reports/PeriodPresetBar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -88,6 +89,7 @@ export default function ExpensesPage() {
   const [appliedStartDate, setAppliedStartDate] = useState("");
   const [appliedEndDate, setAppliedEndDate] = useState("");
   const [filterError, setFilterError] = useState("");
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   const [category, setCategory] = useState("RENT");
   const [amount, setAmount] = useState("");
@@ -177,6 +179,34 @@ export default function ExpensesPage() {
       setFormError(getErrorMessage(createError));
     } finally {
       setSaving(false);
+    }
+  };
+
+  const applyPresetRange = (startDate: string, endDate: string) => {
+    setStartDateFilter(startDate);
+    setEndDateFilter(endDate);
+    setAppliedStartDate(startDate);
+    setAppliedEndDate(endDate);
+    setFilterError("");
+  };
+
+  const handleExportExpensesCsv = async () => {
+    if (businessId === null) return;
+    setExportingCsv(true);
+    setFilterError("");
+    try {
+      const params = new URLSearchParams();
+      if (appliedStartDate) params.set("start_date", appliedStartDate);
+      if (appliedEndDate) params.set("end_date", appliedEndDate);
+      const query = params.toString();
+      await downloadApiFile(
+        `/businesses/${businessId}/reports/export/expenses.csv${query ? `?${query}` : ""}`,
+        "laporan-pengeluaran.csv"
+      );
+    } catch (err) {
+      setFilterError(getErrorMessage(err));
+    } finally {
+      setExportingCsv(false);
     }
   };
 
@@ -285,14 +315,31 @@ export default function ExpensesPage() {
           </p>
         </div>
 
-        <Badge tone="rose" className="w-fit">
-          <Wallet className="h-3 w-3" />
-          Total {formatRupiah(totalExpenses)}
-        </Badge>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            loading={exportingCsv}
+            onClick={() => void handleExportExpensesCsv()}
+          >
+            <Download className="h-3.5 w-3.5" />
+            Ekspor CSV
+          </Button>
+          <Badge tone="rose" className="w-fit">
+            <Wallet className="h-3 w-3" />
+            Total {formatRupiah(totalExpenses)}
+          </Badge>
+        </div>
       </div>
 
-      <Card className="p-4 sm:p-5">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+      <Card className="space-y-3 p-4 sm:p-5">
+        <PeriodPresetBar
+          activeStartDate={appliedStartDate}
+          activeEndDate={appliedEndDate}
+          onSelectRange={applyPresetRange}
+        />
+        <div className="flex flex-col gap-3 border-t border-slate-100 pt-3 dark:border-slate-800 sm:flex-row sm:items-end sm:justify-between">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <div>
               <label htmlFor="expense-filter-start" className={labelClass}>Dari tanggal</label>

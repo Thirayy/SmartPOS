@@ -167,3 +167,123 @@ def test_dashboard_report_rejects_inverted_period(client, owner_factory):
 
     assert response.status_code == 400
     assert "Tanggal mulai" in response.json()["detail"]
+
+
+def test_export_reports_csv_content_period_and_access_control(
+    client, owner_factory, product_factory
+):
+    owner_session, owner_headers = owner_factory()
+    business_id = owner_session["business_id"]
+    _, other_owner_headers = owner_factory()
+
+    # Buat akun CASHIER di bisnis yang sama
+    member_res = client.post(
+        f"/api/v1/businesses/{business_id}/members/",
+        headers=owner_headers,
+        json={
+            "email": "kasir-report@example.com",
+            "full_name": "Kasir Laporan",
+            "password": "MemberPassword123!",
+            "role": "CASHIER",
+        },
+    )
+    assert member_res.status_code == 200, member_res.text
+    cashier_login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "kasir-report@example.com", "password": "MemberPassword123!"},
+    )
+    assert cashier_login.status_code == 200, cashier_login.text
+    cashier_headers = {"Authorization": f"Bearer {cashier_login.json()['access_token']}"}
+
+    # Aktifkan pajak PB1 10% agar pemisahan omzet bersih dan pajak terverifikasi
+    tax_res = client.patch(
+        f"/api/v1/businesses/{business_id}",
+        headers=owner_headers,
+        json={"name": "Toko Test", "category": "F&B", "location": "Jakarta", "tax_enabled": True, "tax_name": "PB1", "tax_rate": "10.00"},
+    )
+    assert tax_res.status_code == 200, tax_res.text
+
+    product = product_factory(
+        owner_headers,
+        business_id,
+        name="Kopi Susu Gula Aren",
+        sku="KSGA-01",
+        selling_price="20000.00",
+        cost_price="10000.00",
+        stock=15,
+    )
+
+    checkout_res = client.post(
+        f"/api/v1/businesses/{business_id}/sales/checkout",
+        headers=owner_headers,
+        json={
+            "order_type": "DINE_IN",
+            "table_number": "A-01",
+            "payment_method": "CASH",
+            "amount_received": "25000.00",
+            "discount": "0.00",
+            "idempotency_key": "export-csv-sale-1",
+            "items": [
+                {
+                    "product_id": product["id"],
+                    "quantity": 1,
+                    "note": "Es sedang",
+                }
+            ],
+        },
+    )
+    assert checkout_res.status_code == 200, checkout_res.text
+    tx_number = checkout_res.json()["transaction_number"]
+
+    today_str = date.today().isoformat()
+    _create_expense(client, owner_headers, business_id, "15000.00", today_str)
+
+    # 1. Ekspor penjualan CSV
+    sales_csv_res = client.get(
+        f"/api/v1/businesses/{business_id}/reports/export/sales.csv",
+        headers=owner_headers,
+        params={"start_date": today_str, "end_date": today_str},
+    )
+    assert sales_csv_res.status_code == 200, sales_csv_res.text
+    sales_csv_text = sales_csv_res.content.decode("utf-8-sig")
+    assert tx_number in sales_csv_text
+    assert "Kopi Susu Gula Aren x1 [Catatan: Es sedang]" in sales_csv_text
+    assert "2000.00" in sales_csv_text
+    assert "20000.00" in sales_csv_text
+    assert "22000.00" in sales_csv_text
+
+    # 2. Ekspor pengeluaran CSV
+    exp_csv_res = client.get(
+        f"/api/v1/businesses/{business_id}/reports/export/expenses.csv",
+        headers=owner_headers,
+        params={"start_date": today_str, "end_date": today_str},
+    )
+    assert exp_csv_res.status_code == 200, exp_csv_res.text
+    assert "15000.00" in exp_csv_res.content.decode("utf-8-sig")
+
+    # 3. Ekspor mutasi stok CSV
+    inv_csv_res = client.get(
+        f"/api/v1/businesses/{business_id}/reports/export/inventory.csv",
+        headers=owner_headers,
+    )
+    assert inv_csv_res.status_code == 200, inv_csv_res.text
+    inv_csv_text = inv_csv_res.content.decode("utf-8-sig")
+    assert "KSGA-01" in inv_csv_text
+    assert "Penjualan" in inv_csv_text
+
+    # 4. Validasi periode terbalik (400), isolasi tenant (404), & peran kasir (403)
+    assert client.get(
+        f"/api/v1/businesses/{business_id}/reports/export/sales.csv",
+        headers=owner_headers,
+        params={"start_date": "2026-05-10", "end_date": "2026-05-01"},
+    ).status_code == 400
+
+    assert client.get(
+        f"/api/v1/businesses/{business_id}/reports/export/sales.csv",
+        headers=other_owner_headers,
+    ).status_code == 404
+
+    assert client.get(
+        f"/api/v1/businesses/{business_id}/reports/export/sales.csv",
+        headers=cashier_headers,
+    ).status_code == 403

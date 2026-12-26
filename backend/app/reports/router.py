@@ -1,15 +1,21 @@
-from datetime import date
+import csv
+import io
+from datetime import date, datetime, timezone
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from sqlalchemy import desc, func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.auth.dependencies import authorize_business_access, require_roles
-from app.core.dates import utc_naive_bounds
+from app.auth.models import User
+from app.core.config import settings
 from app.core.database import get_db
+from app.core.dates import utc_naive_bounds
 from app.expenses.models import Expense
-from app.products.models import Product
+from app.products.models import InventoryMovement, Product
 from app.sales.models import Sale, SaleItem
 
 router = APIRouter(
@@ -20,6 +26,32 @@ router = APIRouter(
         Depends(require_roles("OWNER", "MANAGER")),
     ],
 )
+
+ORDER_TYPE_LABELS = {
+    "DINE_IN": "Dine-in",
+    "TAKEAWAY": "Takeaway",
+    "DELIVERY": "Delivery",
+}
+
+PAYMENT_METHOD_LABELS = {
+    "CASH": "Tunai",
+    "TRANSFER": "Transfer",
+    "QRIS": "QRIS",
+}
+
+EXPENSE_CATEGORY_LABELS = {
+    "RENT": "Sewa tempat",
+    "UTILITIES": "Listrik, air & internet",
+    "SUPPLIES": "Perlengkapan",
+    "OTHER": "Lainnya",
+}
+
+MOVEMENT_TYPE_LABELS = {
+    "STOCK_IN": "Stok Masuk",
+    "STOCK_OUT": "Stok Keluar",
+    "SALE": "Penjualan",
+    "ADJUSTMENT": "Penyesuaian",
+}
 
 
 def _validate_period(start_date: date | None, end_date: date | None) -> None:
@@ -45,6 +77,50 @@ def _apply_expense_period(query, start_date: date | None, end_date: date | None)
     if end_date:
         query = query.filter(Expense.date <= end_date)
     return query
+
+
+def _apply_movement_period(query, start_date: date | None, end_date: date | None):
+    start_at, end_before = utc_naive_bounds(start_date, end_date)
+    if start_at:
+        query = query.filter(InventoryMovement.created_at >= start_at)
+    if end_before:
+        query = query.filter(InventoryMovement.created_at < end_before)
+    return query
+
+
+def _format_local_datetime(dt: datetime | None) -> str:
+    if not dt:
+        return ""
+    local_tz = ZoneInfo(settings.APP_TIMEZONE)
+    aware_utc = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    return aware_utc.astimezone(local_tz).strftime("%Y-%m-%d %H:%M:%S")
+
+
+def _period_suffix(start_date: date | None, end_date: date | None) -> str:
+    if start_date and end_date:
+        return f"{start_date.isoformat()}_sd_{end_date.isoformat()}"
+    if start_date:
+        return f"mulai_{start_date.isoformat()}"
+    if end_date:
+        return f"sampai_{end_date.isoformat()}"
+    return "semua_periode"
+
+
+def _csv_stream_response(rows: list[list[object]], filename: str) -> StreamingResponse:
+    buffer = io.StringIO()
+    # UTF-8 BOM agar Excel langsung mengenali karakter UTF-8 dengan benar
+    buffer.write("\ufeff")
+    writer = csv.writer(buffer)
+    for row in rows:
+        writer.writerow(row)
+    buffer.seek(0)
+    return StreamingResponse(
+        iter([buffer.getvalue()]),
+        media_type="text/csv; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )
 
 
 @router.get("/dashboard")
@@ -121,3 +197,186 @@ def get_dashboard_report(
         "start_date": start_date.isoformat() if start_date else None,
         "end_date": end_date.isoformat() if end_date else None,
     }
+
+
+@router.get("/export/sales.csv")
+def export_sales_csv(
+    business_id: int,
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    payment_method: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    _validate_period(start_date, end_date)
+
+    query = (
+        db.query(Sale)
+        .options(
+            selectinload(Sale.cashier),
+            selectinload(Sale.items).selectinload(SaleItem.product),
+            selectinload(Sale.items).selectinload(SaleItem.selected_options),
+        )
+        .filter(Sale.business_id == business_id)
+    )
+    query = _apply_sale_period(query, start_date, end_date)
+
+    if payment_method and payment_method != "ALL":
+        query = query.filter(Sale.payment_method == payment_method.upper())
+    if status and status != "ALL":
+        query = query.filter(Sale.status == status.upper())
+
+    sales = query.order_by(Sale.created_at.desc(), Sale.id.desc()).all()
+
+    rows: list[list[object]] = [
+        [
+            "No Transaksi",
+            "Waktu",
+            "Tipe Order",
+            "Meja / Antrean",
+            "Kasir",
+            "Metode Bayar",
+            "Status",
+            "Rincian Item",
+            "Subtotal",
+            "Diskon",
+            "Pajak",
+            "Omzet Bersih",
+            "Total Tagihan",
+            "HPP",
+            "Laba Kotor",
+            "Uang Diterima",
+            "Kembalian",
+            "Alasan Batal",
+        ]
+    ]
+
+    for sale in sales:
+        item_summaries: list[str] = []
+        for item in sale.items:
+            opts = [opt.option_name_snapshot for opt in item.selected_options]
+            opt_part = f" ({', '.join(opts)})" if opts else ""
+            note_part = f" [Catatan: {item.note}]" if item.note else ""
+            item_summaries.append(
+                f"{item.product_name}{opt_part} x{item.quantity}{note_part}"
+            )
+
+        total_amount = Decimal(sale.total_amount or 0)
+        tax_amount = Decimal(sale.tax_amount or 0)
+        discount_amount = Decimal(sale.discount or 0)
+        subtotal_amount = (
+            Decimal(sale.subtotal)
+            if sale.subtotal is not None
+            else total_amount + discount_amount - tax_amount
+        )
+        net_omzet = total_amount - tax_amount
+        total_cost = Decimal(sale.total_cost or 0)
+        gross_profit = net_omzet - total_cost
+
+        rows.append(
+            [
+                sale.transaction_number,
+                _format_local_datetime(sale.created_at),
+                ORDER_TYPE_LABELS.get(sale.order_type or "DINE_IN", sale.order_type or ""),
+                sale.table_number or "",
+                sale.cashier_name or f"User #{sale.cashier_user_id}",
+                PAYMENT_METHOD_LABELS.get(sale.payment_method, sale.payment_method),
+                "Dibatalkan" if sale.status == "CANCELLED" else "Selesai",
+                "; ".join(item_summaries),
+                f"{subtotal_amount:.2f}",
+                f"{discount_amount:.2f}",
+                f"{tax_amount:.2f}",
+                f"{net_omzet:.2f}",
+                f"{total_amount:.2f}",
+                f"{total_cost:.2f}",
+                f"{gross_profit:.2f}",
+                f"{Decimal(sale.amount_received or 0):.2f}",
+                f"{Decimal(sale.change_amount or 0):.2f}",
+                sale.cancel_reason or "",
+            ]
+        )
+
+    filename = f"laporan-penjualan-{_period_suffix(start_date, end_date)}.csv"
+    return _csv_stream_response(rows, filename)
+
+
+@router.get("/export/expenses.csv")
+def export_expenses_csv(
+    business_id: int,
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    _validate_period(start_date, end_date)
+
+    query = db.query(Expense).filter(Expense.business_id == business_id)
+    query = _apply_expense_period(query, start_date, end_date)
+    expenses = query.order_by(Expense.date.desc(), Expense.id.desc()).all()
+
+    rows: list[list[object]] = [
+        ["Tanggal", "Kategori", "Deskripsi", "Nominal"]
+    ]
+    for exp in expenses:
+        rows.append(
+            [
+                exp.date.isoformat() if exp.date else "",
+                EXPENSE_CATEGORY_LABELS.get(exp.category, exp.category),
+                exp.description or "",
+                f"{Decimal(exp.amount or 0):.2f}",
+            ]
+        )
+
+    filename = f"laporan-pengeluaran-{_period_suffix(start_date, end_date)}.csv"
+    return _csv_stream_response(rows, filename)
+
+
+@router.get("/export/inventory.csv")
+def export_inventory_csv(
+    business_id: int,
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    db: Session = Depends(get_db),
+):
+    _validate_period(start_date, end_date)
+
+    query = (
+        db.query(InventoryMovement, Product.name, Product.sku, User.full_name)
+        .join(Product, Product.id == InventoryMovement.product_id)
+        .outerjoin(User, User.id == InventoryMovement.user_id)
+        .filter(InventoryMovement.business_id == business_id)
+    )
+    query = _apply_movement_period(query, start_date, end_date)
+    records = query.order_by(
+        InventoryMovement.created_at.desc(), InventoryMovement.id.desc()
+    ).all()
+
+    rows: list[list[object]] = [
+        [
+            "Waktu",
+            "Produk",
+            "SKU",
+            "Jenis Mutasi",
+            "Perubahan Stok",
+            "Alasan",
+            "ID Transaksi",
+            "Oleh",
+        ]
+    ]
+    for movement, product_name, product_sku, actor_name in records:
+        rows.append(
+            [
+                _format_local_datetime(movement.created_at),
+                product_name,
+                product_sku or "",
+                MOVEMENT_TYPE_LABELS.get(
+                    movement.movement_type, movement.movement_type
+                ),
+                movement.quantity,
+                movement.reason or "",
+                movement.reference_sale_id or "",
+                actor_name or "",
+            ]
+        )
+
+    filename = f"laporan-mutasi-stok-{_period_suffix(start_date, end_date)}.csv"
+    return _csv_stream_response(rows, filename)

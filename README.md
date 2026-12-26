@@ -22,7 +22,8 @@ Aplikasi point-of-sale (POS) berbasis web untuk UMKM dan usaha F&B: katalog prod
 - **Pembatalan & Retur Penuh:** Mengubah status transaksi menjadi `CANCELLED`, mengembalikan stok produk, dan mencatat pelaku serta alasan di audit log.
 
 ### Keuangan, Shift & Kontrol Akses
-- **Dashboard Keuangan:** Ringkasan omzet bersih (terpisah dari titipan pajak), penjualan kotor, total pajak, HPP, laba kotor, pengeluaran, estimasi hasil operasional, dan 5 produk terlaris dengan filter rentang tanggal.
+- **Cetak Struk Termal & Tiket Dapur:** Tampilan cetak struk pelanggan (`58mm`/`80mm`) dan tiket dapur (tanpa harga, menampilkan varian & catatan item) lewat dialog cetak browser setelah checkout maupun dari histori transaksi.
+- **Dashboard Keuangan & Ekspor CSV:** Ringkasan omzet bersih (terpisah dari titipan pajak), penjualan kotor, total pajak, HPP, laba kotor, pengeluaran, estimasi hasil operasional, dan 5 produk terlaris dengan preset periode cepat (**Hari Ini**, **Kemarin**, **7 Hari Terakhir**, **Bulan Ini**) serta ekspor laporan penjualan, pengeluaran, dan mutasi stok ke CSV.
 - **Shift & Rekonsiliasi Kas:** Buka/tutup shift kasir, kas awal, perkiraan kas sistem, kas aktual, dan selisih kas. Kasir wajib membuka shift sebelum transaksi; Owner/Manager dapat bertransaksi tanpa shift.
 - **Manajemen Tim & Audit Trail:** Pembagian peran `OWNER`, `MANAGER`, dan `CASHIER` per bisnis, serta riwayat perubahan harga, stok, transaksi, shift, pengeluaran, dan akun.
 - **Analisis AI Opsional:** Ringkasan performa bisnis berbasis LLM (memerlukan `AI_API_KEY`) dengan isolasi otorisasi per bisnis.
@@ -34,11 +35,11 @@ Aplikasi point-of-sale (POS) berbasis web untuk UMKM dan usaha F&B: katalog prod
 | Area | Kondisi Saat Ini |
 | --- | --- |
 | **Pembayaran** | Tunai dicatat langsung dengan prediksi pecahan dinamis; transfer/QRIS dicatat sebagai metode bayar tanpa verifikasi mutasi bank atau payment gateway otomatis. |
-| **Laporan** | Mendukung filter rentang tanggal sesuai `APP_TIMEZONE`. Preset periode cepat dan ekspor CSV/Excel dijadwalkan pada tahap berikutnya. |
+| **Laporan** | Mendukung filter rentang tanggal sesuai `APP_TIMEZONE`, preset periode cepat (**Hari Ini**, **Kemarin**, **7 Hari Terakhir**, **Bulan Ini**), serta ekspor CSV penjualan, pengeluaran, dan mutasi stok. |
 | **Pajak & Keuangan** | Titipan pajak PB1 dipisahkan dari omzet bersih dan laba kotor, namun bukan pelaporan pajak resmi dan belum mencakup penyusutan aset. |
 | **Peran & Akses** | Akses berbasis peran `OWNER`, `MANAGER`, `CASHIER` via `business_members`. Pengaturan profil toko dan pajak hanya dapat diubah oleh `OWNER`. |
 | **Shift & Kas** | Pencatatan kas awal, kas akhir, dan selisih kas tersedia, tetapi belum terhubung ke laci uang atau printer termal fisik. |
-| **Cetak Struk & Tiket Dapur** | Rincian struk digital terkelompok tersedia setelah checkout dan di menu Transaksi; tampilan cetak struk termal dan tiket dapur dijadwalkan berikutnya. |
+| **Cetak Struk & Tiket Dapur** | Tersedia tampilan cetak struk termal (`58mm`/`80mm`) dan tiket dapur lewat dialog cetak browser; koneksi langsung ke printer ESC/POS USB/Bluetooth tanpa dialog browser belum tersedia. |
 | **Batal / Retur** | Mendukung pembatalan/retur penuh beserta pemulihan stok dan audit log; retur sebagian belum didukung. |
 | **Stok Masuk** | Penambahan stok dilakukan lewat penyesuaian stok manual; modul pemasok dan *purchase order* belum tersedia. |
 | **Migrasi Database** | Skema database dikelola terversi menggunakan **Alembic** (`backend/alembic/`). |
@@ -182,6 +183,7 @@ Endpoint terautentikasi menggunakan `HttpOnly` cookie session (serta header `X-C
 | `PATCH`, `DELETE` | `/businesses/{id}/members/{member_id}` | Ubah peran/status atau nonaktifkan anggota. |
 | `GET` | `/businesses/{id}/audit` | Riwayat audit perubahan data. |
 | `GET` | `/businesses/{id}/reports/dashboard` | Ringkasan omzet bersih, pajak, HPP, laba kotor, dan produk terlaris. |
+| `GET` | `/businesses/{id}/reports/export/{sales,expenses,inventory}.csv` | Ekspor laporan penjualan, pengeluaran, dan mutasi stok ke CSV (`OWNER`/`MANAGER`). |
 | `POST` | `/businesses/{id}/ai/analyze` | Analisis keuangan berbasis AI. |
 
 ---
@@ -204,8 +206,6 @@ pg_restore --dbname=smartpos_restore --clean --if-exists backups/smartpos-YYYY-M
 ## Roadmap
 
 Rencana pengembangan lanjutan dicatat di [docs/roadmap.md](docs/roadmap.md):
-1. Tampilan cetak struk pelanggan dan tiket dapur.
-2. Preset periode laporan (hari/minggu/bulan) dan ekspor CSV/Excel.
-3. Penjadwalan backup otomatis dan monitoring layanan.
-4. Dukungan printer termal fisik dan barcode scanner.
-5. Integrasi verifikasi pembayaran non-tunai dan dukungan multi-cabang.
+1. Penjadwalan backup otomatis dan monitoring layanan.
+2. Dukungan printer termal ESC/POS langsung dan barcode scanner.
+3. Integrasi verifikasi pembayaran non-tunai dan dukungan multi-cabang.

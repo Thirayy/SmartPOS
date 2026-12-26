@@ -6,7 +6,7 @@ Roadmap ini adalah urutan usulan, bukan janji tanggal atau klaim bahwa fitur sud
 
 - **Fondasi database & keamanan (`441edf2`, `c96aa5f`):** Migrasi Alembic terkelola aktif di pipeline CI, serta sesi autentikasi dipindahkan ke `HttpOnly` cookie dengan proteksi CSRF (`X-CSRF-Token`).
 - **Alur POS & F&B V2 (`e704416`, `79827d5`, `627c346`):** Pengaturan varian/add-on produk, pop-up pemilihan varian 1× buka, keranjang terkategori per produk dengan tombol **Edit**, prediksi nominal tunai dinamis, tipe order (`Dine-in`/`Takeaway`/`Delivery` + nomor meja), pajak PB1 opsional, dan detail struk terkelompok.
-- **Target berikutnya:** Tampilan cetak struk pelanggan dan tiket dapur, dilanjutkan preset periode laporan.
+- **Cetak Struk & Laporan Lanjutan:** Tampilan cetak struk termal (`58mm`/`80mm`) dan tiket dapur lewat dialog cetak browser, preset periode cepat (**Hari Ini**, **Kemarin**, **7 Hari Terakhir**, **Bulan Ini**), serta ekspor laporan penjualan, pengeluaran, dan mutasi stok ke CSV.
 
 ## Prinsip urutan
 
@@ -78,10 +78,10 @@ Prioritaskan hanya setelah discovery; masing-masing fitur harus punya model data
 
 - [x] Modifier/varian dengan harga tambahan dan validasi kombinasi.
 - [x] Tipe order dine-in/takeaway/delivery serta identitas meja/order bila segmen memerlukan.
-- [ ] Catatan item dan tiket dapur/kitchen display bila ada kebutuhan operasional *(catatan item dan snapshot opsi sudah tersedia; tampilan cetak tiket dapur dijadwalkan berikutnya)*.
+- [x] Catatan item dan tiket dapur/kitchen display bila ada kebutuhan operasional *(catatan item, snapshot opsi, dan tampilan cetak tiket dapur 58mm/80mm sudah tersedia)*.
 - [ ] Stok bahan/resep, waste, pemasok/purchase order bila pilot membuktikan masalah stok bahan.
 - [ ] Split bill, partial return/refund hanya dengan aturan dan rekonsiliasi jelas.
-- [ ] Ekspor laporan dan preset periode setelah definisi metrik disepakati.
+- [x] Ekspor laporan dan preset periode setelah definisi metrik disepakati *(preset Hari Ini/Kemarin/7 Hari Terakhir/Bulan Ini serta ekspor CSV penjualan, pengeluaran, dan mutasi stok)*.
 - [ ] Printer/scanner/peripheral berdasarkan daftar perangkat nyata yang diuji.
 
 **Gate:** tiap fitur berfungsi end-to-end dan tidak merusak konsistensi order, uang, stok, audit, laporan, atau role.

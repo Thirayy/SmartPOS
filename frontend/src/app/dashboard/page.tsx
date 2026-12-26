@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Award,
   CircleDollarSign,
+  Download,
   ShoppingBag,
   ShoppingCart,
   TrendingUp,
@@ -13,8 +14,9 @@ import {
   CalendarDays,
   ShieldAlert,
 } from "lucide-react";
-import { fetchApi, getBusinessId } from "@/lib/api";
+import { downloadApiFile, fetchApi, getBusinessId } from "@/lib/api";
 import { isManagerRole, useSessionRole } from "@/lib/session";
+import { PeriodPresetBar } from "@/components/reports/PeriodPresetBar";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonStyles } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -90,6 +92,7 @@ export default function DashboardPage() {
   const [appliedStartDate, setAppliedStartDate] = useState("");
   const [appliedEndDate, setAppliedEndDate] = useState("");
   const [periodError, setPeriodError] = useState("");
+  const [exportingType, setExportingType] = useState<"sales" | "inventory" | null>(null);
 
   const fetchDashboard = useCallback(
     async (signal?: AbortSignal): Promise<DashboardData> => {
@@ -162,16 +165,46 @@ export default function DashboardPage() {
     };
   }, [businessId, fetchDashboard, isManager, sessionRole]);
 
+  const applyRange = (nextStart: string, nextEnd: string) => {
+    setStartDate(nextStart);
+    setEndDate(nextEnd);
+    setPeriodError("");
+    if (nextStart === appliedStartDate && nextEnd === appliedEndDate) return;
+    setLoading(true);
+    setAppliedStartDate(nextStart);
+    setAppliedEndDate(nextEnd);
+  };
+
   const applyPeriod = () => {
     if (startDate && endDate && startDate > endDate) {
       setPeriodError("Tanggal mulai tidak boleh setelah tanggal akhir.");
       return;
     }
+    applyRange(startDate, endDate);
+  };
+
+  const handleExportCsv = async (type: "sales" | "inventory") => {
+    if (businessId === null) return;
+    setExportingType(type);
     setPeriodError("");
-    if (startDate === appliedStartDate && endDate === appliedEndDate) return;
-    setLoading(true);
-    setAppliedStartDate(startDate);
-    setAppliedEndDate(endDate);
+    try {
+      const params = new URLSearchParams();
+      if (appliedStartDate) params.set("start_date", appliedStartDate);
+      if (appliedEndDate) params.set("end_date", appliedEndDate);
+      const query = params.toString();
+      const endpoint =
+        type === "sales"
+          ? `/businesses/${businessId}/reports/export/sales.csv${query ? `?${query}` : ""}`
+          : `/businesses/${businessId}/reports/export/inventory.csv${query ? `?${query}` : ""}`;
+      await downloadApiFile(
+        endpoint,
+        type === "sales" ? "laporan-penjualan.csv" : "laporan-mutasi-stok.csv"
+      );
+    } catch (err) {
+      setPeriodError(getErrorMessage(err));
+    } finally {
+      setExportingType(null);
+    }
   };
 
   const resetPeriod = () => {
@@ -297,8 +330,39 @@ export default function DashboardPage() {
         </div>
       </div>
 
-      <Card className="p-4 sm:p-5">
-        <div className="flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+      <Card className="space-y-3 p-4 sm:p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <PeriodPresetBar
+            activeStartDate={appliedStartDate}
+            activeEndDate={appliedEndDate}
+            onSelectRange={applyRange}
+          />
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              loading={exportingType === "sales"}
+              disabled={exportingType !== null}
+              onClick={() => void handleExportCsv("sales")}
+            >
+              <Download className="h-3.5 w-3.5" />
+              Ekspor Penjualan (CSV)
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              loading={exportingType === "inventory"}
+              disabled={exportingType !== null}
+              onClick={() => void handleExportCsv("inventory")}
+            >
+              <Download className="h-3.5 w-3.5" />
+              Ekspor Stok (CSV)
+            </Button>
+          </div>
+        </div>
+        <div className="flex flex-col gap-3 border-t border-slate-100 pt-3 dark:border-slate-800 lg:flex-row lg:items-end lg:justify-between">
           <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <div>
               <label htmlFor="report-start-date" className={labelClass}>

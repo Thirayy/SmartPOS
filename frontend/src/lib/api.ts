@@ -70,6 +70,38 @@ export async function fetchApi(endpoint: string, options: RequestInit = {}) {
   return res.json();
 }
 
+export async function downloadApiFile(
+  endpoint: string,
+  fallbackFilename: string
+): Promise<void> {
+  const res = await fetch(resolveRequestUrl(endpoint), {
+    method: "GET",
+    credentials: "include",
+    headers: buildHeaders({ method: "GET" }),
+  });
+
+  if (!res.ok) {
+    const errorData = await res
+      .json()
+      .catch(() => ({ detail: "Gagal mengunduh file laporan" }));
+    throw new Error(errorData.detail || "Gagal mengunduh file laporan");
+  }
+
+  const blob = await res.blob();
+  const disposition = res.headers.get("Content-Disposition") || "";
+  const match = disposition.match(/filename="?([^"]+)"?/i);
+  const filename = match?.[1] || fallbackFilename;
+
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
 export type StreamEvent = Record<string, unknown>;
 
 export async function streamApi(
