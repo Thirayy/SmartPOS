@@ -7,7 +7,7 @@ SmartPOS adalah aplikasi **Point of Sale (POS) berbasis web multi-tenant** untuk
 Seluruh dokumentasi sistem tersedia terstruktur di folder **[docs/](docs/README.md)**:
 
 * **Spesifikasi & Arsitektur:** [SRS](docs/SRS.md) · [PRD](docs/PRD.md) · [Arsitektur Desain](docs/ARCHITECTURE.md) · [Skema Database](docs/DATABASE.md) · [Dokumentasi API](docs/API.md) · [Peta Source Code & QA](docs/SOURCE_CODE.md)
-* **Keamanan, Skalabilitas & Operasional:** [Security](docs/SECURITY.md) · [Scalability](docs/SCALABILITY.md) · [Production Runbook](docs/RUNBOOK.md) · [Panduan Demo](docs/DEMO.md) · [Roadmap](docs/roadmap.md) · [Wireframes](docs/wireframes-dashboard-pos-produk-shift.md)
+* **Keamanan, Skalabilitas & Operasional:** [Security](docs/security/README.md) · [Scalability](docs/SCALABILITY.md) · [Production Runbook](docs/RUNBOOK.md) · [Panduan Demo](docs/DEMO.md) · [Roadmap](docs/roadmap.md) · [Wireframes](docs/wireframes-dashboard-pos-produk-shift.md)
 * **Pedoman AI, Skill & Kesiapan Rilis:** [Indeks AI](docs/ai/README.md) · [Agent Rules](docs/ai/agent.md) · [Development Skills](docs/ai/skill.md) · [Product Brief](docs/ai/product-brief.md) · [UX Guidelines](docs/ai/ux-guidelines.md) · [Commercial Readiness](docs/ai/commercial-readiness.md) · [AI Troubleshooting](docs/ai/chatbot-troubleshooting.md) · [AGENTS.md](AGENTS.md)
 
 ---

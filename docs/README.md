@@ -11,7 +11,7 @@ Seluruh dokumentasi teknis, produk, operasional, dan pedoman pengembangan terorg
 * **[SOURCE_CODE.md](SOURCE_CODE.md)** — Peta struktur kode `backend/`, `frontend/` & 42 *automated tests*
 
 ## 2. Keamanan, Skalabilitas & Operasional
-* **[SECURITY.md](SECURITY.md)** — Arsitektur keamanan (Cookie `HttpOnly` + CSRF, anti-IDOR, audit trail)
+* **[SECURITY.md](security/README.md)** — Arsitektur keamanan (Cookie `HttpOnly` + CSRF, anti-IDOR, audit trail)
 * **[SCALABILITY.md](SCALABILITY.md)** — Strategi performa, penguncian baris & peta jalan multi-cabang
 * **[RUNBOOK.md](RUNBOOK.md)** — SOP deployment, migrasi Alembic, backup/restore & penanganan insiden
 * **[DEMO.md](DEMO.md)** — Panduan demonstrasi aplikasi (alur 5 menit)
