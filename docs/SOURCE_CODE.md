@@ -33,7 +33,7 @@
 * **`components/`:** Komponen UI modular (`Navbar`, `Sidebar`, `ReceiptCardView`, `PrintTicketModal`, `PosOptionPickerModal`, `ProductOptionsModal`, `PeriodPresetBar`).
 * **`lib/`:** HTTP client terpusat (`api.ts` dengan kredensial cookie & header `X-CSRF-Token`) serta helper format Rupiah dan tanggal (`datetime.ts`, `utils.ts`).
 
-## 3. Suite Pengujian Otomatis (`backend/tests/` — 42 Tests)
+## 3. Suite Pengujian Otomatis (`backend/tests/` — 47 Tests)
 Jalankan dari folder `backend`: `../venv/bin/python -m pytest -v`
 * `test_access.py` (2) & `test_qa_04_rbac_and_multitenant_security.py` (2): Otorisasi RBAC penuh & uji anti-IDOR 12 endpoint lintas tenant.
 * `test_qa_01_smoke_and_auth.py` (3): Siklus registrasi/login, sesi cookie `HttpOnly` + CSRF, rotasi sandi & validasi avatar.
@@ -41,3 +41,4 @@ Jalankan dari folder `backend`: `../venv/bin/python -m pytest -v`
 * `test_product_options.py` (2) & `test_qa_02_catalog_inventory_expenses.py` (3): Varian/modifier, mutasi stok, soft-delete & pengeluaran.
 * `test_qa_03_shifts_and_cash_reconciliation.py` (1) & `test_reports.py` (4): Rekonsiliasi kas shift, filter periode zona waktu & ekspor CSV.
 * `test_tax_and_order_type.py` (2), `test_ai_chat.py` (3), `test_ai_rag.py` (4) & `test_qa_06_e2e_store_day_simulation.py` (1): Pajak PB1, tipe order, AI RAG/chat & simulasi toko 1 hari penuh.
+* `test_security_vulnerabilities.py` (5): Simulasi *exploit* JWT `alg:none`/tampering, payload SQLi, unggahan SVG/HTML polyglot, bypass CSRF, dan anti-enumerasi IDOR.

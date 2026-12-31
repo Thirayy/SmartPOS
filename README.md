@@ -33,7 +33,7 @@ Seluruh dokumentasi sistem tersedia terstruktur di folder **[docs/](docs/README.
 | **Database** | PostgreSQL 15+ (dengan ekstensi `pgvector`) |
 | **Keamanan & Auth** | JWT (`python-jose`), `bcrypt` (`passlib`), Cookie `HttpOnly` + Double-Submit CSRF |
 | **Frontend** | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS |
-| **Pengujian** | `pytest` (42 automated tests), `httpx` / Starlette `TestClient` |
+| **Pengujian** | `pytest` (47 automated tests), `httpx` / Starlette `TestClient` |
 
 ---
 
