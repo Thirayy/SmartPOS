@@ -76,6 +76,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from app.core.database import Base, engine  # noqa: E402
 from app.main import app  # noqa: E402
+from app.core.rate_limit import reset_rate_limits  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -84,6 +85,7 @@ def reset_database():
         connection.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
+    reset_rate_limits()
     yield
 
 

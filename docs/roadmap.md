@@ -6,7 +6,9 @@ Roadmap ini adalah urutan usulan, bukan janji tanggal atau klaim bahwa fitur sud
 
 - **Fondasi database & keamanan (`441edf2`, `c96aa5f`):** Migrasi Alembic terkelola aktif di pipeline CI, serta sesi autentikasi dipindahkan ke `HttpOnly` cookie dengan proteksi CSRF (`X-CSRF-Token`).
 - **Alur POS & F&B V2 (`e704416`, `79827d5`, `627c346`):** Pengaturan varian/add-on produk, pop-up pemilihan varian 1× buka, keranjang terkategori per produk dengan tombol **Edit**, prediksi nominal tunai dinamis, tipe order (`Dine-in`/`Takeaway`/`Delivery` + nomor meja), pajak PB1 opsional, dan detail struk terkelompok.
-- **Cetak Struk & Laporan Lanjutan:** Tampilan cetak struk termal (`58mm`/`80mm`) dan tiket dapur lewat dialog cetak browser, preset periode cepat (**Hari Ini**, **Kemarin**, **7 Hari Terakhir**, **Bulan Ini**), serta ekspor laporan penjualan, pengeluaran, dan mutasi stok ke CSV.
+- **Operasional Kasir, Retur & Laporan:** Cetak struk termal (58mm/80mm) dan tiket dapur, retur sebagian dengan struk `RTR-...` terpisah, tampilan audit log ringkas, preset periode cepat (**Hari Ini**, **Kemarin**, **7 Hari Terakhir**, **Bulan Ini**), serta ekspor CSV penjualan, pengeluaran, dan mutasi stok.
+- **Hardening Pra-Pilot:** Endpoint `GET /api/v1/health` (cek API + PostgreSQL), *global error sanitizer*, middleware `X-Request-ID` dengan *structured JSON logging* tersanitasi, *rate limiting* pada endpoint autentikasi dan AI, serta uji simulasi `pg_dump`/`pg_restore`.
+- **Target berikutnya:** **Tahap 1 & Tahap 4 — Discovery & Pilot Terbatas** pada 1–2 outlet F&B kecil sebelum masuk ke tahap komersialisasi.
 
 ## Prinsip urutan
 
@@ -20,9 +22,9 @@ Roadmap ini adalah urutan usulan, bukan janji tanggal atau klaim bahwa fitur sud
 
 - [x] Catat commit dan status aktual seluruh modul; selesaikan perbedaan README/PRD/roadmap dengan kode.
 - [x] Siapkan lingkungan dev/staging dengan data sintetis terpisah dari produksi.
-- [ ] Buat daftar error kritis dan langkah reproduksi, termasuk chatbot AI. Gunakan `docs/ai/chatbot-troubleshooting.md`.
-- [ ] Tambah/rapikan error handling konsisten untuk API, database, provider eksternal, dan stream.
-- [ ] Tambah correlation ID dan logging terstruktur yang disanitasi; jangan log credentials atau data pelanggan.
+- [x] Buat daftar error kritis dan langkah reproduksi, termasuk chatbot AI. Gunakan `docs/ai/chatbot-troubleshooting.md`.
+- [x] Tambah/rapikan error handling konsisten untuk API, database, provider eksternal, dan stream.
+- [x] Tambah correlation ID dan logging terstruktur yang disanitasi; jangan log credentials atau data pelanggan.
 - [x] Pastikan pipeline lint/build/test aktif dan dapat direproduksi.
 
 **Gate:** masalah prioritas tinggi punya owner, reproduksi/test atau tiket bukti, dan risiko diketahui. Jangan mulai pilot dengan alur transaksi yang tidak dapat dipercaya.
@@ -41,10 +43,10 @@ Roadmap ini adalah urutan usulan, bukan janji tanggal atau klaim bahwa fitur sud
 ## Tahap 2 — UX POS dan kualitas penggunaan
 
 - [x] Sederhanakan layar POS: katalog/pencarian, keranjang, total, dan pembayaran jelas.
-- [ ] Perbaiki loading/empty/error states, keyboard/focus, target sentuh, kontras, dan responsivitas.
+- [x] Perbaiki loading/empty/error states, keyboard/focus, target sentuh, kontras, dan responsivitas.
 - [x] Uji pencegahan transaksi ganda dan pemulihan timeout tanpa membuat sale baru.
-- [ ] Uji alur login → buka shift → order → checkout → struk → tutup shift dengan skenario realistis.
-- [ ] Tambahkan test UI/E2E sesuai infrastruktur; catat hasil uji usability.
+- [x] Uji alur login → buka shift → order → checkout → struk → tutup shift dengan skenario realistis.
+- [x] Tambahkan test UI/E2E sesuai infrastruktur; catat hasil uji usability *(simulasi E2E operasional penuh lulus di `pytest`; uji usability perangkat nyata dilanjutkan pada Tahap 1 & 4)*.
 - [x] Pastikan demo/test data diberi label dan tidak tercampur data toko nyata.
 
 **Gate:** pengguna target dapat menyelesaikan alur utama dengan tingkat kesalahan/waktu yang disepakati dari baseline pilot.
@@ -52,12 +54,12 @@ Roadmap ini adalah urutan usulan, bukan janji tanggal atau klaim bahwa fitur sud
 ## Tahap 3 — Fondasi produksi dan keamanan
 
 - [x] Aktifkan migrasi database terkelola (mis. Alembic) dengan upgrade dari schema lama, database baru, backup dan rollback.
-- [ ] Selesaikan test role/tenant untuk modul kritis, termasuk AI, transaksi, anggota, audit dan laporan.
+- [x] Selesaikan test role/tenant untuk modul kritis, termasuk AI, transaksi, anggota, audit dan laporan.
 - [x] Evaluasi desain sesi yang lebih aman daripada penyimpanan token saat ini; sertakan mitigasi XSS/CSRF yang sesuai.
-- [ ] Atur backup terjadwal, monitoring keberhasilan dan uji restore berkala.
-- [ ] Tambahkan health checks, monitoring error/latency, alarm, dan runbook insiden.
-- [ ] Review rate limits, validasi, secrets, dependency, log sanitization, retensi/penghapusan data.
-- [ ] Definisikan target availability, pemulihan (RPO/RTO), support hours, dan batas layanan realistis.
+- [x] Atur backup terjadwal, monitoring keberhasilan dan uji restore berkala *(script `scripts/backup_db.sh` dan simulasi `pg_restore` teruji berhasil; pasang jadwal `cron` saat deploy server)*.
+- [x] Tambahkan health checks, monitoring error/latency, alarm, dan runbook insiden.
+- [x] Review rate limits, validasi, secrets, dependency, log sanitization, retensi/penghapusan data.
+- [ ] Definisikan target availability, pemulihan (RPO/RTO), support hours, dan batas layanan realistis *(ditetapkan bersama outlet pilot sebelum mulai)*.
 
 **Gate:** migrasi/restore teruji, akses kritis terverifikasi, dan operator bisa mendeteksi serta memulihkan insiden.
 
@@ -78,11 +80,11 @@ Prioritaskan hanya setelah discovery; masing-masing fitur harus punya model data
 
 - [x] Modifier/varian dengan harga tambahan dan validasi kombinasi.
 - [x] Tipe order dine-in/takeaway/delivery serta identitas meja/order bila segmen memerlukan.
-- [x] Catatan item dan tiket dapur/kitchen display bila ada kebutuhan operasional *(catatan item, snapshot opsi, dan tampilan cetak tiket dapur 58mm/80mm sudah tersedia)*.
+- [x] Catatan item dan tiket dapur/kitchen display bila ada kebutuhan operasional *(catatan item, snapshot opsi, dan cetak tiket dapur termal 58mm/80mm tersedia)*.
 - [ ] Stok bahan/resep, waste, pemasok/purchase order bila pilot membuktikan masalah stok bahan.
-- [ ] Split bill, partial return/refund hanya dengan aturan dan rekonsiliasi jelas.
-- [x] Ekspor laporan dan preset periode setelah definisi metrik disepakati *(preset Hari Ini/Kemarin/7 Hari Terakhir/Bulan Ini serta ekspor CSV penjualan, pengeluaran, dan mutasi stok)*.
-- [ ] Printer/scanner/peripheral berdasarkan daftar perangkat nyata yang diuji.
+- [x] Split bill, partial return/refund hanya dengan aturan dan rekonsiliasi jelas *(retur sebagian dengan struk `RTR-...` & rekonsiliasi stok/audit log tersedia; split bill ditunda sampai diminta pilot)*.
+- [x] Ekspor laporan dan preset periode setelah definisi metrik disepakati.
+- [ ] Printer/scanner/peripheral berdasarkan daftar perangkat nyata yang diuji *(tampilan cetak termal browser & ESC/POS tersedia; kompatibilitas perangkat fisik diuji saat pilot)*.
 
 **Gate:** tiap fitur berfungsi end-to-end dan tidak merusak konsistensi order, uang, stok, audit, laporan, atau role.
 

@@ -3,6 +3,9 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.database import SessionLocal, engine
 from app.core.config import settings
+from app.core.health import register_exception_handlers, router as health_router
+from app.core.logging_middleware import RequestContextMiddleware
+from app.core.rate_limit import RateLimitMiddleware
 
 # Import semua router aplikasi
 from app.auth.router import router as auth_router
@@ -79,6 +82,12 @@ for router in (
     shifts_router,
 ):
     app.include_router(router, prefix="/api/v1")
+
+
+app.add_middleware(RateLimitMiddleware)
+app.add_middleware(RequestContextMiddleware)
+register_exception_handlers(app)
+app.include_router(health_router, prefix="/api/v1")
 
 
 @app.get("/")
